@@ -479,7 +479,7 @@ function reset() {
   if(overview)setOverview(false)
   if(ready){driveDataDirty=true;driveGeoAt=undefined;avatar.update(position,START_HEADING,false,false,0);avatar.setVehicle(undefined,false,0,false);follow();loadBuildings()}
   wikiAt=undefined;lastWiki=0;footAt=undefined;updateHud();void refreshWiki(true);void refreshFootfall(true)
-  notice('Returned to Flinders Street / Federation Square')
+  notice('Returned to Flinders Street / St Paul’s Cathedral')
 }
 function switchCamera(){wideView=!wideView;$('camera-btn').innerHTML=wideView?'◉ <span>Wide</span>':'◉ <span>Close</span>';notice(wideView?'Wide camera':'Close camera');follow()}
 function installControls() {

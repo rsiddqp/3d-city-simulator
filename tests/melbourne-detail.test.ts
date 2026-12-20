@@ -5,6 +5,7 @@ import {gunzipSync} from 'node:zlib'
 import {CityDetail} from '../src/city-detail.ts'
 import {TrafficSimulation} from '../src/traffic-sim.ts'
 import {START,START_HEADING,distance,inPolygon,move,type Location} from '../src/geo.ts'
+import {bearing} from '../src/navigation.ts'
 import type {StreetSegment} from '../src/traffic.ts'
 const detail=new CityDetail(JSON.parse(gunzipSync(readFileSync(new URL('../public/city-detail.json.gz',import.meta.url))).toString()))
 const streets:StreetSegment[]=JSON.parse(gunzipSync(readFileSync(new URL('./fixtures/cbd-streets.json.gz',import.meta.url))).toString())
@@ -21,6 +22,8 @@ test('real CBD graph populates all categories and retains active nearby crowds a
  const sim=new TrafficSimulation();sim.receive(streets,START,blocked,env,START_HEADING)
  const local=(k:string,p=START)=>sim.actors.filter(a=>a.kind===k&&distance(a.position,p)<180)
  assert(local('pedestrian').length>=18);assert(local('car').length>=9);assert(local('tram').length>=2)
+ const visible=local('pedestrian').filter(a=>{const d=distance(START,a.position),h=bearing(START,a.position);if(d>110||Math.abs((h-START_HEADING+540)%360-180)>50)return false;for(let i=3;i<d-2;i+=4)if(blocked(move(START,h,i)))return false;return true})
+ assert(visible.length>=5,'starting viewpoint has no visible pedestrian activity')
  const signs=sim.signals(START)
  assert(signs.length>0&&signs.length<24);assert(signs.every(s=>detail.signals.some(site=>site.id===s.id)&&!detail.road(s.position)))
  for(let i=0;i<1000;i++)sim.step(START,.05,undefined,START_HEADING)
