@@ -1,0 +1,87 @@
+import * as THREE from 'three'
+import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethod, type Map } from 'maplibre-gl'
+import type { Location } from './geo'
+export class AvatarLayer implements CustomLayerInterface {
+  id = 'walking-avatar'
+  type = 'custom' as const
+  renderingMode = '3d' as const
+  private map?: Map
+  private renderer?: THREE.WebGLRenderer
+  private camera = new THREE.Camera()
+  private scene = new THREE.Scene()
+  private avatar = new THREE.Group()
+  private body = new THREE.Group()
+  private legs: THREE.Group[] = []
+  private arms: THREE.Group[] = []
+  private heading = 0
+  private step = 0
+  private position: Location
+  private walking = false
+  private running = false
+  constructor(position: Location) {
+    this.position = position
+    const skin = new THREE.MeshStandardMaterial({color: 0xc58c67, roughness: 0.85})
+    const jacket = new THREE.MeshStandardMaterial({color: 0x176e5c, roughness: 0.9})
+    const dark = new THREE.MeshStandardMaterial({color: 0x202d37, roughness: 1})
+    const shoes = new THREE.MeshStandardMaterial({color: 0xf2eadb, roughness: 0.8})
+    const hair = new THREE.MeshStandardMaterial({color: 0x2a211c, roughness: 1})
+    const backpack = new THREE.MeshStandardMaterial({color: 0xc98b47, roughness: 0.9})
+    const mesh = (parent: THREE.Group, g: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number) => {
+      const object = new THREE.Mesh(g, m); object.position.set(x,y,z); parent.add(object); return object
+    }
+    this.avatar.add(this.body)
+    mesh(this.body, new THREE.CapsuleGeometry(0.21, 0.34, 4, 8), jacket, 0, 1.14, 0).scale.z = 0.65
+    mesh(this.body, new THREE.BoxGeometry(0.28,0.36,0.18), backpack, 0, 1.18, 0.16)
+    mesh(this.body, new THREE.SphereGeometry(0.155, 12, 8), skin, 0, 1.56, -0.01)
+    mesh(this.body, new THREE.SphereGeometry(0.16, 12, 8, 0, Math.PI*2, 0, Math.PI*0.54), hair, 0, 1.58, 0)
+    mesh(this.body, new THREE.BoxGeometry(0.26,0.20,0.20), dark, 0, 0.8, 0)
+    for (const side of [-1,1]) {
+      const leg = new THREE.Group(); leg.position.set(side*0.105,0.79,0); this.body.add(leg); this.legs.push(leg)
+      mesh(leg, new THREE.CapsuleGeometry(0.085,0.50,4,8), dark,0,-0.33,0)
+      mesh(leg,new THREE.BoxGeometry(0.16,0.11,0.29),shoes,0,-0.735,-0.055)
+      const arm = new THREE.Group(); arm.position.set(side*0.24,1.35,0); this.body.add(arm); this.arms.push(arm)
+      mesh(arm,new THREE.CapsuleGeometry(0.075,0.32,4,8),jacket,0,-0.22,0)
+      mesh(arm,new THREE.SphereGeometry(0.071,8,6),skin,0,-0.48,0)
+    }
+    // A small ground ring maintains player visibility at wider camera distances.
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.55,0.69,40), new THREE.MeshBasicMaterial({ color: 0x1e9278, side: THREE.DoubleSide, transparent:true,opacity:0.8 }))
+    ring.rotation.x = -Math.PI/2; ring.position.y = 0.025; this.avatar.add(ring)
+    this.scene.add(this.avatar, new THREE.HemisphereLight(0xffffff,0x748678, 2.1))
+    const light = new THREE.DirectionalLight(0xfff3dc,2.1); light.position.set(5,10,-7); this.scene.add(light)
+  }
+  onAdd(map: Map, gl: WebGLRenderingContext | WebGL2RenderingContext) {
+    this.map = map
+    this.renderer = new THREE.WebGLRenderer({canvas:map.getCanvas(), context:gl as WebGL2RenderingContext,antialias:true})
+    this.renderer.autoClear = false
+  }
+  update(position: Location, heading: number, walking: boolean, running: boolean, delta: number) {
+    this.position = position; this.heading = heading; this.walking = walking; this.running = running
+    if (walking) this.step += delta * (running ? 12 : 8)
+    const stride = walking ? Math.sin(this.step) * (running ? 0.7 : 0.48) : 0
+    this.legs[0].rotation.x = stride; this.legs[1].rotation.x = -stride
+    this.arms[0].rotation.x = -stride; this.arms[1].rotation.x = stride
+    this.body.position.y = walking ? Math.abs(Math.sin(this.step))*0.045 : 0
+    this.avatar.rotation.y = -heading * Math.PI / 180
+    if (this.walking) this.map?.triggerRepaint()
+  }
+  render(_gl: WebGLRenderingContext | WebGL2RenderingContext, matrix: Parameters<CustomRenderMethod>[1]) {
+    if(!this.renderer) return
+    const c = MercatorCoordinate.fromLngLat(this.position, 0.18)
+    const scale = c.meterInMercatorCoordinateUnits()
+    const transform = new THREE.Matrix4().makeTranslation(c.x,c.y,c.z)
+      .scale(new THREE.Vector3(scale,-scale,scale))
+      .multiply(new THREE.Matrix4().makeRotationX(Math.PI/2))
+    this.camera.projectionMatrix.fromArray(Array.from(matrix)).multiply(transform)
+    this.renderer.resetState()
+    this.renderer.render(this.scene,this.camera)
+  }
+  onRemove() {
+    this.scene.traverse(object => {
+      if (object instanceof THREE.Mesh) {
+        object.geometry.dispose()
+        for (const mat of Array.isArray(object.material)?object.material:[object.material]) mat.dispose()
+      }
+    })
+    this.renderer?.dispose()
+  }
+}

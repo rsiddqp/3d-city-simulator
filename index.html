@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#10191d">
+  <meta name="description" content="Explore Melbourne on foot in an interactive, live geography-powered city simulator.">
+  <title>Unwalked — Melbourne</title>
+</head>
+<body>
+  <main id="app">
+    <div id="map" aria-label="Interactive 3D map of Melbourne"></div>
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">↗</span><div><h1>unwalked<span>.</span></h1><p>Melbourne, Australia</p></div></div>
+      <div class="top-actions">
+        <div class="status" id="map-status" role="status"><i></i><span>Loading city</span></div>
+        <button id="toggle-view" class="icon-btn" title="Switch to aerial view" aria-label="Switch to aerial view">⌗ <span>Map</span></button>
+        <button id="help-btn" class="icon-btn" aria-label="Help" title="Controls">?</button>
+      </div>
+    </header>
+    <section class="location hud-panel">
+      <div class="eyebrow">EXPLORING</div>
+      <h2 id="location-name">Federation Square</h2>
+      <div class="coordinates" id="coordinates">37.81787° S · 144.96875° E</div>
+      <div class="route-stats"><span><strong id="distance">0 m</strong> walked</span><span><strong id="discovered">0</strong> discovered</span></div>
+    </section>
+    <aside id="wiki-panel" class="wiki-panel hud-panel" aria-label="Nearby discoveries">
+      <div class="panel-header"><div><div class="eyebrow"><i class="wiki-dot"></i> WIKI NEARBY</div><h2>Discover this city</h2></div><button id="toggle-wiki" class="icon-btn" aria-label="Collapse nearby discoveries" aria-expanded="true">−</button></div>
+      <div id="wiki-content">
+        <div class="wiki-status" id="wiki-status" role="status">Finding local stories…</div>
+        <div id="wiki-list" class="wiki-list"></div>
+        <div class="wiki-footer"><span>Powered by Wikipedia</span><button id="refresh-wiki" class="text-button">Refresh ↻</button></div>
+      </div>
+    </aside>
+    <div class="map-tip" id="map-tip" hidden>Click the map to relocate · press M to return</div>
+    <footer class="bottom">
+      <div class="compass hud-panel"><span class="compass-arrow" id="compass-arrow">↑</span><div><strong id="heading">N · 0°</strong><small>Heading</small></div></div>
+      <div class="controls hud-panel"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Walk</span><span><kbd>Q</kbd><kbd>E</kbd> Orbit</span><span><kbd>SHIFT</kbd> Run</span><span><kbd>M</kbd> Map</span></div>
+      <button id="reset-btn" class="hud-panel reset-btn" title="Return to Federation Square">↺ <span>Reset</span></button>
+    </footer>
+    <section class="touch-controls" aria-label="Touch movement controls">
+      <div class="dpad">
+        <button data-key="w" class="up" aria-label="Walk forward">▲</button>
+        <button data-key="a" class="left" aria-label="Walk left">◀</button>
+        <button data-key="s" class="down" aria-label="Walk backward">▼</button>
+        <button data-key="d" class="right" aria-label="Walk right">▶</button>
+      </div>
+      <div class="orbit"><button data-key="q" aria-label="Orbit left">↶</button><button data-key="e" aria-label="Orbit right">↷</button><button data-key="shift" aria-label="Run">RUN</button></div>
+    </section>
+    <div id="toast" class="toast" role="status" hidden></div>
+    <dialog id="help">
+      <form method="dialog">
+        <div class="eyebrow">UNWALKED / MELBOURNE</div><h2>Explore at your own pace.</h2>
+        <p>Walk through a real map of Melbourne. Discover historical places and stories as you approach them.</p>
+        <ul><li>WASD or arrow keys — walk</li><li>Q/E or drag the city — orbit camera</li><li>Shift — run</li><li>M — aerial map, click to relocate</li><li>On mobile — hold the direction buttons</li></ul>
+        <p class="muted">This is a stylised 3D map, not a photorealistic street reconstruction. Wiki articles and map data are provided by external sources and may not reflect today's physical conditions.</p>
+        <button class="primary">Start exploring</button>
+      </form>
+    </dialog>
+    <div id="fatal" class="fatal hud-panel" hidden><h2>Couldn't load the city</h2><p id="fatal-msg">Please check your internet connection and WebGL support.</p><button id="retry-btn" class="primary">Retry</button></div>
+  </main>
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>
