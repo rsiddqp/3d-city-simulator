@@ -3,6 +3,10 @@ export type Landmark = { id: string; title: string; location: Location; extract:
 type Entry = { retrieved: number; location: Location; places: Landmark[] }
 export type WikiResult = { places: Landmark[]; source: 'live' | 'cache' | 'starter'; retrieved?: number }
 const fallback: Landmark[] = [
+  {id:'starter-flagstaff',title:'Flagstaff Gardens',location:{lng:144.95461,lat:-37.81087},extract:'Historic public gardens with lawns, mature trees, flower beds, a bowling club and recreation facilities.',url:'https://en.wikipedia.org/wiki/Flagstaff_Gardens'},
+  {id:'starter-scross',title:'Southern Cross Station',location:{lng:144.952471,lat:-37.818497},extract:'Major rail and coach terminal on Spencer Street, recognised for its undulating roof.',url:'https://en.wikipedia.org/wiki/Southern_Cross_railway_station'},
+  {id:'starter-newquay',title:'NewQuay Marina',location:{lng:144.942842,lat:-37.815166},extract:'Marina and waterfront precinct on Victoria Harbour in Docklands.',url:'https://www.newquay.com.au/now-selling/newquay-marina/'},
+  {id:'starter-harbour',title:'Victoria Harbour',location:{lng:144.941,lat:-37.8175},extract:'Docklands harbour with waterfront promenades, piers, marinas and contemporary architecture.',url:'https://en.wikipedia.org/wiki/Victoria_Harbour_(Melbourne)'},
   {id:'starter-fed',title:'Federation Square',location:{lng:144.96875,lat:-37.81787},extract:'Melbourne’s civic gathering space, home to arts venues, cultural institutions and public events.',url:'https://en.wikipedia.org/wiki/Federation_Square'},
   {id:'starter-flinders',title:'Flinders Street railway station',location:{lng:144.9671,lat:-37.8183},extract:'The historic landmark railway station overlooking the intersection of Flinders and Swanston streets.',url:'https://en.wikipedia.org/wiki/Flinders_Street_railway_station'},
   {id:'starter-stpaul',title:'St Paul’s Cathedral',location:{lng:144.9678,lat:-37.817},extract:'A prominent Gothic Revival cathedral on the corner of Flinders and Swanston streets.',url:'https://en.wikipedia.org/wiki/St_Paul%27s_Cathedral,_Melbourne'},

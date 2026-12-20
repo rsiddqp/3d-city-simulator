@@ -28,7 +28,7 @@ function near(p:Location, points:number[][]):boolean{
   if(!points.length)return false
   let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity
   for(const c of points){const [x,y]=relative(p,c);minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y)}
-  return minX<radius+60 && maxX>-radius-60 && minY<radius+60 && maxY>-radius-60
+  return minX<radius+125 && maxX>-radius-60 && minY<radius+125 && maxY>-radius-60
 }
 export function bearing(from:Location,to:Location) {
   const [x,y]=relative(from,[to.lng,to.lat])
@@ -98,7 +98,7 @@ export class NavigationMap {
   draw(p:Location, heading:number,places:Landmark[],target?:Landmark,trail:Location[]=[],parkedCar?:Location){
     const ctx=this.ctx;if(!ctx)return
     const size=this.canvas.width, scale=size/(radius*2), mid=size/2
-    if(!this.anchor || distance(p,this.anchor)>40)this.refresh(p)
+    if(!this.anchor)this.refresh(p)
     ctx.clearRect(0,0,size,size);ctx.fillStyle='#273a3c';ctx.fillRect(0,0,size,size)
     const xy=(c:number[])=>{const [x,y]=relative(p,c);return [mid+x*scale,mid+y*scale] as XY}
     const path=(points:number[][],close:boolean)=>{

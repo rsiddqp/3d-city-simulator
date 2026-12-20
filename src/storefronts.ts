@@ -13,19 +13,19 @@ export class StorefrontSigns {
  receive(places:Place[],features:MapGeoJSONFeature[],p:Location){
   const nearby=places.filter(v=>['food','shopping','services'].includes(v.category)&&distance(v.location,p)<90).sort((a,b)=>distance(a.location,p)-distance(b.location,p)).slice(0,55)
   const sig=nearby.map(v=>v.id).join('|')
-  if(this.anchor&&distance(p,this.anchor)<25&&sig===this.signature&&performance.now()-this.last<20000)return
+  if(this.anchor&&distance(p,this.anchor)<100)return
   if(!features.length||!nearby.length)return
   this.signature=sig;this.last=performance.now();this.anchor={...p}
   this.group.traverse(obj=>{if(obj instanceof THREE.Mesh){obj.geometry.dispose();if(obj.material instanceof THREE.MeshBasicMaterial){obj.material.map?.dispose();obj.material.dispose()}}});this.group.clear()
   const used:Location[]=[]
   for(const place of nearby){
-   if(used.length>=18)break
+   if(used.length>=12)break
    let best:{point:Location;distance:number;heading:number;normal:number;length:number;along:number}|undefined
    for(const f of features){
     const g=f.geometry,polys=g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[]
     if(Number(f.properties?.render_min_height)>1.5)continue
     for(const poly of polys){
-     const ring=poly[0];if(!ring||!closestOnPath(place.location,ring)||closestOnPath(place.location,ring)!.meters>26)continue
+     const ring=poly[0];if(!ring)continue;const check=closestOnPath(place.location,ring);if(!check||check.meters>26)continue
      for(let i=1;i<ring.length;i++){
       const a={lng:ring[i-1][0],lat:ring[i-1][1]},b={lng:ring[i][0],lat:ring[i][1]},len=distance(a,b)
       if(len<3.4)continue

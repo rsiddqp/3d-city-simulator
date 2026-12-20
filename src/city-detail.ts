@@ -28,6 +28,7 @@ export class CityDetail{
  readonly signals:SignalSite[]
  readonly bounds:Packed['bounds']
  private index:SurfaceIndex
+ private buildingBounds=new Map<MapGeoJSONFeature,ReturnType<typeof bbox>>()
  constructor(raw:Packed){
   this.bounds=raw.bounds
   const decode=(packed:number[][])=>packed.map(r=>{const ring:Ring=[];for(let i=0;i<r.length;i+=2)ring.push([raw.origin[0]+r[i]/1e6,raw.origin[1]+r[i+1]/1e6]);ring.push(ring[0]);return ring})
@@ -39,7 +40,8 @@ export class CityDetail{
    else if(id===819362)landmark='cathedral'
    else if(x>144.96765&&x<144.9705&&y< -37.81740&&y> -37.81840)landmark='federation'
    else if(id===815722||id===809217)landmark='heritage'
-   this.buildings.push({type:'Feature',geometry:{type:'Polygon',coordinates:poly},properties:{render_height:height,render_min_height:base,roof_type:roof,structure_id:id,landmark,measured:true}} as unknown as MapGeoJSONFeature)
+   const feature={type:'Feature',geometry:{type:'Polygon',coordinates:poly},properties:{render_height:height,render_min_height:base,roof_type:roof,structure_id:id,landmark,measured:true}} as unknown as MapGeoJSONFeature
+   this.buildings.push(feature);this.buildingBounds.set(feature,b)
   }
   for(const [kind,rings] of raw.surfaces){const poly=decode(rings);this.surfaces.push({kind,poly,...bbox(poly)})}
   this.index=new SurfaceIndex(this.surfaces)
@@ -54,14 +56,13 @@ export class CityDetail{
  }
  nearBuildings(p:Location,radius:number){
   const x=radius/88000,y=radius/111195
-  return this.buildings.filter(f=>{const g=f.geometry;if(g.type!=='Polygon')return false;const b=bbox(g.coordinates);return b.minX<p.lng+x&&b.maxX>p.lng-x&&b.minY<p.lat+y&&b.maxY>p.lat-y})
+  return this.buildings.filter(f=>{const b=this.buildingBounds.get(f)!;return b.minX<p.lng+x&&b.maxX>p.lng-x&&b.minY<p.lat+y&&b.maxY>p.lat-y})
  }
  mergeBuildings(features:MapGeoJSONFeature[],p:Location){
-  const fallback=features.filter(f=>{
-   const g=f.geometry,poly=g.type==='Polygon'?g.coordinates:g.type==='MultiPolygon'?g.coordinates[0]:[]
-   if(!poly?.[0]?.length)return true
-   const b=bbox(poly)
-   return !this.covers({lng:(b.minX+b.maxX)/2,lat:(b.minY+b.maxY)/2})
+  const x=850/88000,y=850/111195
+  const fallback=features.flatMap(f=>{
+   const g=f.geometry,polys=g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[]
+   return polys.filter(poly=>{if(!poly?.[0]?.length)return false;const b=bbox(poly);return b.minX<p.lng+x&&b.maxX>p.lng-x&&b.minY<p.lat+y&&b.maxY>p.lat-y&&!this.covers({lng:(b.minX+b.maxX)/2,lat:(b.minY+b.maxY)/2})}).map(poly=>({...f,geometry:{type:'Polygon',coordinates:poly}} as MapGeoJSONFeature))
   })
   return [...this.nearBuildings(p,850),...fallback]
  }

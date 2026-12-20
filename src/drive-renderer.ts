@@ -4,6 +4,7 @@ import {move} from './geo'
 import {DriveWorld,local,type WorldData} from './drive-world'
 import {chaseState,smoothChase,type ChaseState} from './chase-camera'
 import {cityEnvironment,type CityEnvironment} from './live-city'
+import {FrameQuality} from './frame-work'
 
 /** This renderer owns a real perspective camera; MapLibre is a data provider,
  * not the driving viewport. All distances are in metres. */
@@ -26,7 +27,10 @@ export class DriveRenderer {
  private lastHeight=0
  private ratio=0
  private smoothFrame=16.7
- private lastRatioChange=0
+ private autoQuality=new FrameQuality(1)
+ private needsResize=true
+ private observer:ResizeObserver
+ private frameSamples:number[]=[]
  private lastMetrics=0
  private point=new THREE.Vector3()
  private look=new THREE.Vector3()
@@ -36,7 +40,11 @@ export class DriveRenderer {
   this.container=container
   // Construct the WebGL context before allocating world resources; failure can
   // fall back to the original map view with all controls still intact.
-  this.renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance',alpha:false})
+  const compact=matchMedia('(max-width: 760px), (pointer: coarse)').matches
+  this.ratio=Math.min(window.devicePixelRatio||1,compact?.82:1.0)
+  this.autoQuality=new FrameQuality(this.ratio,compact?.55:.65)
+  this.renderer=new THREE.WebGLRenderer({antialias:!compact,powerPreference:'high-performance',alpha:false})
+  this.observer=new ResizeObserver(()=>{this.needsResize=true});this.observer.observe(container)
   this.renderer.outputColorSpace=THREE.SRGBColorSpace
   this.renderer.toneMapping=THREE.ACESFilmicToneMapping;this.renderer.toneMappingExposure=1.12
   this.renderer.setClearColor(this.sky,1)
@@ -88,11 +96,11 @@ void main(){
  setEnvironment(env:CityEnvironment){
   this.environment=env
   const d=env.daylight,night=1-d,cloud=env.cloud
-  this.sky.set(0x101a31).lerp(new THREE.Color(0xb8cfe0),d).lerp(new THREE.Color(0xdca883),env.twilight*.36).lerp(new THREE.Color(0x8e9ba4),cloud*d*.33)
+  this.sky.set(0x26364e).lerp(new THREE.Color(0xb8cfe0),d).lerp(new THREE.Color(0xdca883),env.twilight*.36).lerp(new THREE.Color(0x8e9ba4),cloud*d*.33)
   this.fog.color.copy(this.sky);this.fog.density=.0035+env.fog*.014+env.rain*.0028
   this.renderer.setClearColor(this.sky,1)
   const uniforms=(this.skyDome.material as THREE.ShaderMaterial).uniforms
-  uniforms.top.value.set(0x071329).lerp(new THREE.Color(0x84b3d9),d).lerp(new THREE.Color(0x748090),cloud*d*.45)
+  uniforms.top.value.set(0x101c33).lerp(new THREE.Color(0x84b3d9),d).lerp(new THREE.Color(0x748090),cloud*d*.45)
   uniforms.cloud.value=cloud;uniforms.night.value=night;uniforms.sunGlow.value=d*(1-cloud*.8)
   const a=env.azimuth*Math.PI/180,h=env.altitude*Math.PI/180
   uniforms.sun.value.set(Math.sin(a)*Math.cos(h),Math.sin(h),-Math.cos(a)*Math.cos(h))
@@ -120,11 +128,13 @@ void main(){
  cycleQuality(){
   this.quality=((this.quality+1)%3) as 0|1|2
   const device=window.devicePixelRatio||1
-  this.ratio=this.quality===1?Math.min(.82,device):this.quality===2?Math.min(1.65,device):Math.min(1.25,device)
+  this.ratio=this.quality===1?Math.min(.72,device):this.quality===2?Math.min(1.5,device):this.autoQuality.scale
   this.resize(true)
   return ['Auto','Smooth','High'][this.quality]
  }
  private resize(force=false){
+  if(!force&&!this.needsResize)return
+  this.needsResize=false
   const width=Math.max(1,this.container.clientWidth),height=Math.max(1,this.container.clientHeight)
   if(force||width!==this.lastWidth||height!==this.lastHeight){
    this.lastWidth=width;this.lastHeight=height
@@ -138,15 +148,11 @@ void main(){
   if(!this.active)return
   this.resize();this.world.update(p);this.updateRain(dt)
   const wantedFov=driving?(this.camera.aspect<.75?65:57):(this.camera.aspect<.75?72:66);const nextFov=this.camera.fov+(wantedFov-this.camera.fov)*(1-Math.exp(-6*Math.max(.016,dt)));if(Math.abs(nextFov-this.camera.fov)>.03){this.camera.fov=nextFov;this.camera.updateProjectionMatrix()}
-  // Low-frequency resolution adjustment with hysteresis avoids resizing every frame.
   if(rawDt>0&&rawDt<.5){
-   this.smoothFrame=this.smoothFrame*.95+rawDt*1000*.05
-   const now=performance.now(),maxRatio=Math.min(window.devicePixelRatio||1,1.35)
-   if(this.quality===0&&now-this.lastRatioChange>3500){
-    let ratio=this.ratio
-    if(this.smoothFrame>42)ratio=Math.max(.70,ratio-.15)
-    else if(this.smoothFrame<21)ratio=Math.min(maxRatio,ratio+.1)
-    if(Math.abs(ratio-this.ratio)>.035){this.lastRatioChange=now;this.ratio=ratio;this.renderer.setPixelRatio(ratio);this.renderer.setSize(this.lastWidth,this.lastHeight,false)}
+   const ms=rawDt*1000;this.smoothFrame=this.smoothFrame*.95+ms*.05
+   this.frameSamples.push(ms);if(this.frameSamples.length>120)this.frameSamples.shift()
+   if(this.quality===0&&this.autoQuality.update(ms)){
+    this.ratio=this.autoQuality.scale;this.resize(true)
    }
   }
   const target=chaseState(heading,wide,speed,driving)
@@ -162,12 +168,12 @@ void main(){
   this.look.set(fx*s.lookAhead,(driving?.85:1.85)+s.height*.025,fz*s.lookAhead)
   this.camera.position.copy(this.camPoint);this.camera.lookAt(this.look);this.camera.updateMatrixWorld()
   this.renderer.render(this.scene,this.camera)
-  if(performance.now()-this.lastMetrics>1000){this.lastMetrics=performance.now();this.container.dataset.resolutionScale=this.ratio.toFixed(2);this.container.dataset.frameTime=this.smoothFrame.toFixed(1)}
+  if(performance.now()-this.lastMetrics>1000){this.lastMetrics=performance.now();this.container.dataset.resolutionScale=this.ratio.toFixed(2);this.container.dataset.frameTime=this.smoothFrame.toFixed(1);const sorted=[...this.frameSamples].sort((a,b)=>a-b);this.container.dataset.frameP95=(sorted[Math.floor((sorted.length-1)*.95)]||0).toFixed(1);this.container.dataset.drawCalls=String(this.renderer.info.render.calls);this.container.dataset.triangles=String(this.renderer.info.render.triangles)}
  }
  project(p:Location,origin:Location,height=2){
   this.point.copy(local(origin,p));this.point.y=height;this.point.project(this.camera)
   if(this.point.z>1||this.point.z< -1)return undefined
   return {x:(this.point.x+1)*this.lastWidth/2,y:(1-this.point.y)*this.lastHeight/2}
  }
- dispose(){this.stop();this.renderer.dispose();this.renderer.domElement.remove();this.scene.remove(this.world.group,this.skyDome,this.drops);this.drops.geometry.dispose();(this.drops.material as THREE.Material).dispose();this.skyDome.geometry.dispose();(this.skyDome.material as THREE.Material).dispose()}
+ dispose(){this.observer.disconnect();this.stop();this.renderer.dispose();this.renderer.domElement.remove();this.scene.remove(this.world.group,this.skyDome,this.drops);this.drops.geometry.dispose();(this.drops.material as THREE.Material).dispose();this.skyDome.geometry.dispose();(this.skyDome.material as THREE.Material).dispose()}
 }

@@ -7,7 +7,7 @@
   <meta name="description" content="Explore Melbourne on foot or by car in an interactive, live geography-powered city simulator.">
   <title>Unwalked — Melbourne</title>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
-  <script type="module" crossorigin src="./assets/index-BRGupOTB.js"></script>
+  <script type="module" crossorigin src="./assets/index-Dr5ZRSzp.js"></script>
   <link rel="stylesheet" crossorigin href="./assets/index-DWqsJBag.css">
 </head>
 <body>
@@ -28,9 +28,9 @@
     </header>
     <section id="location-panel" class="location hud-panel">
       <div class="eyebrow">MELBOURNE / EXPLORING</div>
-      <h2 id="location-name">Federation Square</h2>
+      <h2 id="location-name">Flagstaff Gardens</h2>
       <div id="street-context" class="street-context">Finding nearby streets…</div>
-      <div class="coordinates" id="coordinates">37.81725° S · 144.96774° E</div>
+      <div class="coordinates" id="coordinates">37.81038° S · 144.95557° E</div>
       <div class="route-stats"><span><strong id="distance">0 m</strong> <span id="distance-label">walked</span></span><span><strong id="discovered">0</strong> discovered</span></div>
       <div class="city-time"><span id="local-time">Melbourne time</span><small id="city-speed">On foot</small></div>
       <button id="live-city-btn" class="live-city-btn" title="Show weather and current city activity"><span id="weather-now">Weather loading…</span><small id="live-feed-summary">Public feeds loading…</small></button>
@@ -48,7 +48,7 @@
         <div class="live-panel-head"><span>Melbourne · public data</span><button id="refresh-city" class="text-button" type="button">Refresh ↻</button></div>
         <div class="historical-traffic live-weather"><b id="weather-state" class="data-state">Weather loading…</b><strong id="weather-detail">—</strong><small id="weather-time"></small><small id="solar-state"></small><a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo · model weather ↗</a></div>
         <div class="activity-summary"><span id="foot-state" class="data-state">Fetching counts…</span><strong id="foot-count">—</strong><span>recorded crossings at nearest sensor / reported hour</span><small id="foot-sensor">City of Melbourne pedestrian counts</small><small id="foot-time"></small></div>
-        <div class="historical-traffic"><b id="road-state" class="data-state">Road sensor loading…</b><strong id="road-reading">Loading counts…</strong><small id="road-date"></small><small id="road-calibration"></small><a href="https://data.melbourne.vic.gov.au/explore/dataset/transport-activity-counts/" target="_blank" rel="noopener noreferrer">City hourly road sensor data ↗</a><a id="google-traffic" href="https://www.google.com/maps/@?api=1&amp;map_action=map&amp;center=-37.817249,144.967738&amp;zoom=16&amp;layer=traffic" target="_blank" rel="noopener noreferrer">Google Maps live traffic ↗</a><a href="https://traffic.vicroads.vic.gov.au/" target="_blank" rel="noopener noreferrer">VicTraffic disruptions ↗</a></div>
+        <div class="historical-traffic"><b id="road-state" class="data-state">Road sensor loading…</b><strong id="road-reading">Loading counts…</strong><small id="road-date"></small><small id="road-calibration"></small><a href="https://data.melbourne.vic.gov.au/explore/dataset/transport-activity-counts/" target="_blank" rel="noopener noreferrer">City hourly road sensor data ↗</a><a id="google-traffic" href="https://www.google.com/maps/@?api=1&amp;map_action=map&amp;center=-37.810384,144.95557&amp;zoom=16&amp;layer=traffic" target="_blank" rel="noopener noreferrer">Google Maps live traffic ↗</a><a href="https://traffic.vicroads.vic.gov.au/" target="_blank" rel="noopener noreferrer">VicTraffic disruptions ↗</a></div>
         <div id="sensor-list" class="sensor-list"></div>
         <div class="activity-row"><div><b id="npc-count">0</b><span>AI pedestrians</span></div><div><b id="car-count">0</b><span>Simulated cars</span></div><div><b id="tram-count">0</b><span>Simulated trams</span></div></div>
         <p class="activity-note" id="event-freshness"></p><p class="activity-note">Crowds and car density respond to nearby recent counts when available. Individual actors and signal timings are simulated. Tram activity is time-based, not vehicle GPS. Google traffic opens separately; weather is a current model, not a station observation.</p>
@@ -73,7 +73,7 @@
       <div class="compass hud-panel"><span class="compass-arrow" id="compass-arrow">↑</span><div><strong id="heading">N · 0°</strong><small>Heading</small></div></div>
       <div id="walk-controls" class="controls hud-panel"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Walk</span><span><kbd>Q</kbd><kbd>E</kbd> Orbit</span><span><kbd>SHIFT</kbd> Run</span><span><kbd>M</kbd> Map</span><span><kbd>C</kbd> View</span><span><kbd>G</kbd> Transport</span></div>
       <div id="drive-controls" class="controls hud-panel" hidden><span><kbd>W</kbd><kbd>S</kbd> Throttle / reverse</span><span><kbd>A</kbd><kbd>D</kbd> Steer</span><span><kbd>SPACE</kbd> Brake</span><span><kbd>G</kbd> Skateboard</span><span><kbd>M</kbd> Map</span></div>
-      <button id="reset-btn" class="hud-panel reset-btn" title="Return to Federation Square">↺ <span>Reset</span></button>
+      <button id="reset-btn" class="hud-panel reset-btn" title="Return to Flagstaff Gardens">↺ <span>Reset</span></button>
     </footer>
     <section class="touch-controls" aria-label="Touch movement controls">
       <div class="dpad">

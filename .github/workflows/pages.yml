@@ -23,11 +23,27 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - name: Preserve newer published event index on code updates
+        if: github.event_name == 'push'
+        run: |
+          curl -fsSL --max-time 20 https://rsiddqp.github.io/3d-city-simulator/events.json -o /tmp/published-events.json || true
+          python3 - <<'PYTHON'
+          import json
+          from pathlib import Path
+          try:
+              old = Path('/tmp/published-events.json')
+              dest = Path('public/events.json')
+              previous = json.loads(old.read_text())
+              bundled = json.loads(dest.read_text())
+              if isinstance(previous['events'], list) and previous['retrieved'] > bundled['retrieved']:
+                  dest.write_text(old.read_text())
+          except (OSError, KeyError, ValueError, TypeError):
+              pass
+          PYTHON
       - name: Refresh official event index
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: python3 scripts/update-events.py
       - name: Preserve published road count-line index
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
           curl -fsSL --max-time 20 https://rsiddqp.github.io/3d-city-simulator/road-locations.json -o /tmp/published-road-locations.json || true
           python3 - <<'PYTHON'

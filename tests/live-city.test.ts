@@ -13,11 +13,12 @@ test('hourly counts geocode only exact count-line ID/name and reject unlocated o
  const row:RoadRecord={countlineid:id,countlinename:source[0],classcounts_car:49,datetime:'2026-12-20T05:00:00Z',geo_point_2d:null}
  const readings=parseRoadRecords([row,{...row,datetime:'2026-12-20T04:00:00Z',classcounts_car:200},{...row,countlinename:'Unrelated line'},{...row,countlineid:'fake'}, {...row,datetime:'2026-12-21T05:00:00Z'}],index,now)
  assert.equal(readings.length,1);assert.equal(readings[0].count,49);assert.equal(readings[0].geometryDate,source[3])
- const recent=roadActivity({readings,retrieved:now},START,now)
+ const sensorLocation=readings[0].location
+ const recent=roadActivity({readings,retrieved:now},sensorLocation,now)
  assert.equal(recent.nearest?.status,'recent');assert.ok(Math.abs(recent.mean!-49)<1e-9)
- const delayed=roadActivity({readings,retrieved:now},START,now+2*3600000)
+ const delayed=roadActivity({readings,retrieved:now},sensorLocation,now+2*3600000)
  assert.equal(delayed.nearest?.status,'delayed');assert.equal(delayed.mean,undefined)
- assert.equal(roadActivity({readings,retrieved:now},move(START,0,2000),now).nearest,undefined)
+ assert.equal(roadActivity({readings,retrieved:now},move(sensorLocation,0,2000),now).nearest,undefined)
 })
 test('freshness uses observation timestamp; a recent city sensor does not make a stale local one recent',()=>{
  assert.equal(freshness(now-60*60000,now,45),'delayed')

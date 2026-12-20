@@ -19,16 +19,17 @@ export function streetSegments(features:MapGeoJSONFeature[],p:Location,radius=17
   if(!kind)continue
   const lines=g.type==='LineString'?[g.coordinates]:g.type==='MultiLineString'?g.coordinates:[]
   for(const line of lines)for(let i=1;i<line.length;i++){
-   const a={lng:line[i-1][0],lat:line[i-1][1]},b={lng:line[i][0],lat:line[i][1]},length=distance(a,b)
+   const backwards=String(f.properties?.oneway)==='-1',from=backwards?line[i]:line[i-1],to=backwards?line[i-1]:line[i]
+   const a={lng:from[0],lat:from[1]},b={lng:to[0],lat:to[1]},length=distance(a,b)
    if(length<1.5||!Number.isFinite(length))continue
-   const middle=move(a,bearing(a,b),length/2)
+   const middle={lng:(a.lng+b.lng)/2,lat:(a.lat+b.lat)/2}
    if(distance(p,middle)>radius+length/2)continue
    const key=[a.lng.toFixed(5)+','+a.lat.toFixed(5),b.lng.toFixed(5)+','+b.lat.toFixed(5)].sort().join(':')+kind
    if(seen.has(key))continue;seen.add(key)
-   result.push({a,b,length,heading:bearing(a,b),kind,width:roadWidths[cls]||2,key,oneway:f.properties?.oneway===true||f.properties?.oneway===1||f.properties?.oneway==='yes'})
+   result.push({a,b,length,heading:bearing(a,b),kind,width:roadWidths[cls]||2,key,oneway:backwards||f.properties?.oneway===true||f.properties?.oneway===1||f.properties?.oneway==='1'||f.properties?.oneway==='yes'})
   }
  }
- return result.sort((a,b)=>distance(p,routePoint(a,a.length/2,0))-distance(p,routePoint(b,b.length/2,0)))
+ return result.map(s=>({s,d:distance(p,{lng:(s.a.lng+s.b.lng)/2,lat:(s.a.lat+s.b.lat)/2})})).sort((a,b)=>a.d-b.d).map(v=>v.s)
 }
 export function routePoint(s:StreetSegment,along:number,offset:number):Location{
  const t=along/(s.length||1),lat=s.a.lat+(s.b.lat-s.a.lat)*t,lng=s.a.lng+(s.b.lng-s.a.lng)*t
@@ -101,7 +102,9 @@ export class CityTraffic {
  private meshes:Record<string,THREE.InstancedMesh>={}
  private sim=new TrafficSimulation()
  private matrix=new THREE.Object3D()
- private max=150
+ private max=120
+ private mobile=matchMedia('(max-width:760px), (pointer:coarse)').matches
+ private tint=new THREE.Color()
  private playerCar?:Location
  private lastReport=0
  private signalCache:ReturnType<TrafficSimulation['signals']>=[]
@@ -153,15 +156,15 @@ export class CityTraffic {
   add('signalLamp',new THREE.SphereGeometry(.085,8,6),0xffffff,270)
   add('tramPantograph',new THREE.BoxGeometry(.09,.09,1.23),0x4e585d,32)
  }
- receive(features:MapGeoJSONFeature[],position:Location,blocked:(p:Location)=>boolean,detail?:CityDetail,heading=0){this.sim.receive(streetSegments(features,position,560),position,blocked,detail?{signals:detail.signals,covers:p=>detail.covers(p),sidewalk:p=>detail.sidewalk(p),road:p=>detail.road(p)}:{},heading,this.playerCar)}
- setDensity(value:number,_p:Location){this.sim.setDensity('pedestrian',Math.min(76,Math.max(10,value+10)))}
+ receive(features:MapGeoJSONFeature[],position:Location,blocked:(p:Location)=>boolean,detail?:CityDetail,heading=0,segments?:StreetSegment[]){this.sim.receive(segments??streetSegments(features,position,560),position,blocked,detail?{signals:detail.signals,covers:p=>detail.covers(p),sidewalk:p=>detail.sidewalk(p),road:p=>detail.road(p)}:{},heading,this.playerCar)}
+ setDensity(value:number,_p:Location){this.sim.setDensity('pedestrian',Math.min(this.mobile?36:65,Math.max(10,value+8)))}
  setActivitySamples(car:ActivitySample[],pedestrian:ActivitySample[]){this.sim.setActivitySamples(car,pedestrian)}
  setTramDensity(value:number){this.sim.setDensity('tram',value)}
  setAtmosphere(night:number,rain:number){
   for(const name of ['front','rear','tramLamp','tramDestination']){const m=this.meshes[name].material as THREE.MeshStandardMaterial;m.emissive.copy(m.color);m.emissiveIntensity=.15+night*1.3}
   this.sim.setWeather(rain)
  }
- setCarDensity(value:number,_p:Location){this.sim.setDensity('car',Math.min(48,Math.max(8,value+9)))}
+ setCarDensity(value:number,_p:Location){this.sim.setDensity('car',Math.min(this.mobile?25:42,Math.max(8,value+7)))}
  setPlayerCar(p:Location|undefined){this.playerCar=p}
  occupiedForSummon(p:Location){return this.sim.actors.some(a=>distance(a.position,p)<(a.kind==='tram'?12:a.kind==='car'?5:2.5))}
  impact(previous:Location,next:Location,heading:number,speed:number){return this.sim.impact(previous,next,heading,speed)}
@@ -176,12 +179,12 @@ export class CityTraffic {
   const place=(name:string,x:number,y:number,z:number,angle:number,rx=0,rz=0,color?:number,sx=1,sy=1,sz=1)=>{
    const mesh=this.meshes[name];const i=counts[name]||0;if(i>=mesh.instanceMatrix.count)return
    this.matrix.position.set(x,y,z);this.matrix.rotation.set(rx,angle,rz,'YXZ');this.matrix.scale.set(sx,sy,sz);this.matrix.updateMatrix();mesh.setMatrixAt(i,this.matrix.matrix)
-   if(color!==undefined)mesh.setColorAt(i,new THREE.Color(color))
+   if(color!==undefined)mesh.setColorAt(i,this.tint.setHex(color))
    counts[name]=i+1
   }
-  for(const a of [...this.sim.actors].sort((a,b)=>distance(p,a.position)-distance(p,b.position))){
+  for(const a of this.sim.actors){
    const pt=a.position
-   if(distance(p,pt)>500)continue
+   const metres=distance(p,pt);if(metres>(a.kind==='pedestrian'?220:400))continue
    const x=(pt.lng-p.lng)*111195*Math.cos(p.lat*Math.PI/180),z=-(pt.lat-p.lat)*111195
    const ang=-a.heading*Math.PI/180
    const local=(dx:number,dz:number)=>({x:x+dx*Math.cos(ang)+dz*Math.sin(ang),z:z-dx*Math.sin(ang)+dz*Math.cos(ang)})
@@ -193,17 +196,17 @@ export class CityTraffic {
     const skin=[0xd8a17b,0xab7656,0xc58f6b,0x8f573c,0xe8bf9e,0x81543d][a.style],pants=[0x263641,0x4c535b,0x273747,0x655f54,0x38404b,0x254058][a.style]
     const shirt=palette[a.style],bob=Math.abs(Math.sin(a.phase))*.035
     add('body',0,1.13-stumble+bob,0,stumble,0,shirt);add('hips',0,.80-stumble*.5,0,0,0,pants);add('head',0,1.60-stumble+bob,-.015,stumble,0,skin);add('hair',0,1.64-stumble+bob,0,stumble)
-    if(a.style%3===0)add('bag',0,1.15-stumble,.18,stumble,0,0x6e6654)
+    if(metres<75&&a.style%3===0)add('bag',0,1.15-stumble,.18,stumble,0,0x6e6654)
     for(const side of [-1,1]){
      const swing=Math.sin(a.phase)*side
      add('leg',side*.10,.42,swing*.15,stride*side,0,pants)
-     add('shoe',side*.10,.07+Math.max(0,swing)*.06,-.04+swing*.17,0,0,a.style%2?0x252c32:0xe0ded3)
+     if(metres<90)add('shoe',side*.10,.07+Math.max(0,swing)*.06,-.04+swing*.17,0,0,a.style%2?0x252c32:0xe0ded3)
      add('arm',side*.24,1.10,-swing*.13,-stride*side,0,shirt)
-     add('hand',side*.24,.83,-swing*.21,0,0,skin)
+     if(metres<90)add('hand',side*.24,.83,-swing*.21,0,0,skin)
     }
    }else if(a.kind==='car'){
     add('carbody',0,.65,0,0,0,auto[a.style]);add('cabin',0,1.19,.25);add('carRoof',0,1.49,.25,0,0,auto[a.style]);add('carBumper',0,.42,-2.08);add('carBumper',0,.42,2.08)
-    for(const side of [-1,1]){for(const dz of [-1.29,1.29]){add('wheel',side*.9,.30,dz,0,Math.PI/2);add('hubcap',side*.93,.30,dz,0,Math.PI/2)};add('front',side*.58,.68,-2.10);add('rear',side*.58,.68,2.10)}
+    for(const side of [-1,1]){for(const dz of [-1.29,1.29]){add('wheel',side*.9,.30,dz,0,Math.PI/2);if(metres<100)add('hubcap',side*.93,.30,dz,0,Math.PI/2)};add('front',side*.58,.68,-2.10);add('rear',side*.58,.68,2.10)}
    }else {
     add('tramBody',0,1.52,0);add('tramWindow',0,2.05,0);add('tramStripe',0,.68,0);add('tramYellow',0,.92,0);add('tramTop',0,3.02,0)
     for(const side of [-1,1]){
@@ -215,7 +218,7 @@ export class CityTraffic {
     add('tramRoofUnit',0,3.22,-2);add('tramPantograph',0,3.65,.7,.56);add('tramPantograph',0,3.65,-.35,-.56);add('tramPantograph',0,3.98,.18,0,Math.PI/2)
    }
   }
-  if(performance.now()-this.signalRefresh>300){this.signalRefresh=performance.now();this.signalCache=this.sim.signals(p)}
+  if(performance.now()-this.signalRefresh>500){this.signalRefresh=performance.now();this.signalCache=this.sim.signals(p)}
   for(const sig of this.signalCache){
    const x=(sig.position.lng-p.lng)*111195*Math.cos(p.lat*Math.PI/180),z=-(sig.position.lat-p.lat)*111195,ang=-sig.heading*Math.PI/180
    place('signalPole',x,1.85,z,ang);place('signalHead',x,3.32,z,ang)

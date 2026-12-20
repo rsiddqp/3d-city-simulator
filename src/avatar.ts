@@ -9,7 +9,7 @@ import { PlayerVehicle } from './vehicle'
 import { UrbanDetail } from './urban'
 import { StorefrontSigns } from './storefronts'
 import type { Place } from './places'
-import { streetSegments } from './traffic'
+import { streetSegments,type StreetSegment } from './traffic'
 import type { VehicleState } from './driving'
 import { DriveRenderer } from './drive-renderer'
 import type { WorldData } from './drive-world'
@@ -29,6 +29,9 @@ export class AvatarLayer implements CustomLayerInterface {
   private ambient=new THREE.HemisphereLight(0xe6f2ff,0x85786b,1.65)
   private sun=new THREE.DirectionalLight(0xfff1db,2.5)
   private environment?:CityEnvironment
+  private headlight=new THREE.SpotLight(0xffeed0,0,42,Math.PI/5,.66,1.5)
+  private headTarget=new THREE.Object3D()
+  private night=0
   private trees = new StreetTrees()
   private furniture = new StreetFurniture()
   private traffic = new CityTraffic()
@@ -84,7 +87,7 @@ export class AvatarLayer implements CustomLayerInterface {
     ring.rotation.x = -Math.PI/2; ring.position.y = 0.025; this.avatar.add(ring);ring.visible=false
     const shadowCanvas=document.createElement("canvas");shadowCanvas.width=shadowCanvas.height=32;const ctx=shadowCanvas.getContext("2d")!;const gr=ctx.createRadialGradient(16,16,1,16,16,16);gr.addColorStop(0,"rgba(0,0,0,.55)");gr.addColorStop(1,"rgba(0,0,0,0)");ctx.fillStyle=gr;ctx.fillRect(0,0,32,32);const shadow=new THREE.Mesh(new THREE.PlaneGeometry(1.1,1.1),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(shadowCanvas),transparent:true,depthWrite:false}));shadow.rotation.x=-Math.PI/2;shadow.position.y=.025;this.avatar.add(shadow)
     this.scene.add(this.trees.group, this.furniture.group, this.traffic.group, this.facades.group, this.urban.group, this.storefronts.group, this.vehicle.group, this.avatar, this.ambient)
-    this.sun.position.set(5,10,-7);this.scene.add(this.sun)
+    this.sun.position.set(5,10,-7);this.headlight.target=this.headTarget;this.scene.add(this.sun,this.headlight,this.headTarget)
   }
   onAdd(map: Map, gl: WebGLRenderingContext | WebGL2RenderingContext) {
     this.map = map
@@ -111,16 +114,16 @@ export class AvatarLayer implements CustomLayerInterface {
   setFurniture(features:MapGeoJSONFeature[]) { this.furniture.receive(features,this.position);if(!this.driveRenderer?.enabled)this.map?.triggerRepaint() }
   setFacades(features:MapGeoJSONFeature[]){if(!this.driveRenderer?.enabled)this.facades.receive(features,this.position)}
   setStorefronts(places:Place[],features:MapGeoJSONFeature[]){this.storefronts.receive(places,features,this.position)}
-  setTraffic(features:MapGeoJSONFeature[],blocked:(p:Location)=>boolean,detail?:CityDetail,heading=0){this.traffic.receive(features,this.position,blocked,detail,heading);this.urban.receive(streetSegments(features,this.position,260),this.position,blocked)}
-  setVehicle(car:VehicleState|undefined,driving:boolean,dt:number,braking:boolean){this.avatar.visible=!driving;this.traffic.setPlayerCar(car?.position);this.vehicle.update(car,this.position,dt,braking);if(!this.driveRenderer?.enabled)this.map?.triggerRepaint()}
+  setTraffic(features:MapGeoJSONFeature[],blocked:(p:Location)=>boolean,detail?:CityDetail,heading=0,segments?:StreetSegment[]){this.traffic.receive(features,this.position,blocked,detail,heading,segments);this.urban.receive(streetSegments(features,this.position,260),this.position,blocked)}
+  setVehicle(car:VehicleState|undefined,driving:boolean,dt:number,braking:boolean){this.avatar.visible=!driving;this.headlight.intensity=driving&&car?this.night*95:0;if(driving&&car){const h=car.heading*Math.PI/180;this.headlight.position.set(Math.sin(h)*1.9,.7,-Math.cos(h)*1.9);this.headTarget.position.set(Math.sin(h)*21,.05,-Math.cos(h)*21)}this.traffic.setPlayerCar(car?.position);this.vehicle.update(car,this.position,dt,braking);if(!this.driveRenderer?.enabled)this.map?.triggerRepaint()}
   setEnvironment(env:CityEnvironment){
     this.environment=env
-    const d=env.daylight,night=1-d
-    this.ambient.color.set(0x8db2ee).lerp(new THREE.Color(0xe6f2ff),d)
-    this.ambient.groundColor.set(0x3b424c).lerp(new THREE.Color(0x85786b),d)
-    this.ambient.intensity=.48+d*1.17
+    const d=env.daylight,night=1-d;this.night=night
+    this.ambient.color.set(0xb1c5ec).lerp(new THREE.Color(0xe6f2ff),d)
+    this.ambient.groundColor.set(0x596272).lerp(new THREE.Color(0x85786b),d)
+    this.ambient.intensity=.85+d*.80
     this.sun.color.set(0xfff1db).lerp(new THREE.Color(0xffb47a),env.twilight*.65)
-    this.sun.intensity=.06+2.44*d*(1-env.cloud*.66)
+    this.sun.intensity=.14+2.36*d*(1-env.cloud*.66)
     const az=env.azimuth*Math.PI/180,el=Math.max(3,env.altitude)*Math.PI/180
     this.sun.position.set(Math.sin(az)*Math.cos(el)*20,Math.sin(el)*20,-Math.cos(az)*Math.cos(el)*20)
     this.urban.setNight(night);this.vehicle.setNight(night);this.traffic.setAtmosphere(night,env.rain)

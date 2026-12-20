@@ -42,3 +42,18 @@ test('one-way traffic uses forward direction and red-green phases alternate',()=
  for(let i=0;i<1200;i++){sim.step(START,.05);const sig=sim.signals(junction)[0];if(sig&&sig.green!==initial[0].green)changed=true}
  assert(changed)
 })
+test('cars do not repeatedly lap a tiny one-way circuit or reverse at a dead end',()=>{
+ const a=START,b=move(a,90,45),c=move(b,0,45),d=move(a,0,45),out=move(c,90,105)
+ const sim=new TrafficSimulation()
+ sim.receive([road(a,b,'a','road',true),road(b,c,'b','road',true),road(c,d,'c','road',true),road(d,a,'d','road',true),road(c,out,'exit','road',true)],a,()=>false)
+ const history=new Map<number,Set<string>>(),last=new Map<number,string>()
+ for(let i=0;i<2600;i++){
+  sim.step(a,.05)
+  for(const car of sim.actors.filter(v=>v.kind==='car')){
+   const key=car.leg.edge.segment.key;if(last.get(car.id)===key)continue
+   const seen=history.get(car.id)||new Set<string>();assert(!seen.has(key),'car repeated an edge: '+key)
+   seen.add(key);history.set(car.id,seen);last.set(car.id,key);assert.equal(car.leg.edge.dir,1)
+  }
+ }
+ assert(history.size>0);assert([...history.values()].some(s=>s.size>2))
+})
