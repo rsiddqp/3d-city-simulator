@@ -41,7 +41,7 @@ export function canDriveAt(p:Location,heading:number,roads:StreetSegment[],block
  }
  return true
 }
-export function parkNear(p:Location,roads:StreetSegment[],blocked:(p:Location)=>boolean,preferredHeading?:number):VehicleState|undefined{
+export function parkNear(p:Location,roads:StreetSegment[],blocked:(p:Location)=>boolean,preferredHeading?:number,occupied:(p:Location)=>boolean=()=>false):VehicleState|undefined{
  const candidates:{car:VehicleState;score:number}[]=[]
  for(const r of roads){
   if(r.kind!=='road'||r.width<5||r.length<6)continue
@@ -51,7 +51,7 @@ export function parkNear(p:Location,roads:StreetSegment[],blocked:(p:Location)=>
   for(const h of (r.oneway?[r.heading]:[r.heading,(r.heading+180)%360]))for(const advance of [0,5,-5,12,-12]){
    const center=move(r.a,r.heading,clamp(along+advance,3,r.length-3))
    const position=move(center,h-90,Math.max(1.1,r.width*.28))
-   if(distance(position,p)>70||!canFitCar(position,h,roads,blocked))continue
+   if(distance(position,p)>70||occupied(position)||!canFitCar(position,h,roads,blocked))continue
    let clear=0
    for(let n=2;n<=24;n+=2){if(!canFitCar(move(position,h,n),h,roads,blocked))break;clear=n}
    if(clear<8)continue

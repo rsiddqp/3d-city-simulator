@@ -1,9 +1,9 @@
 import type { MapGeoJSONFeature } from 'maplibre-gl'
 import { distance,type Location } from './geo.ts'
 import type { Landmark } from './wiki'
-export type Category='food'|'shopping'|'culture'|'services'|'transport'
-export type Place=Landmark & {category:Category;kind:string;source:'OpenStreetMap'|'City of Melbourne';address?:string;year?:string}
-export const categories:Record<Category,{label:string;icon:string;color:string}>={food:{label:'Food & drink',icon:'☕',color:'#f2a35c'},shopping:{label:'Shops',icon:'◆',color:'#63cae6'},culture:{label:'Culture & attractions',icon:'★',color:'#c4a0ff'},services:{label:'Services',icon:'✚',color:'#8be3b8'},transport:{label:'Transport',icon:'▣',color:'#f1d271'}}
+export type Category='food'|'shopping'|'culture'|'services'|'transport'|'events'
+export type Place=Landmark & {category:Category;kind:string;source:'OpenStreetMap'|'City of Melbourne'|'Wikipedia'|"What's On Melbourne";address?:string;year?:string;event?:{start:string;end:string;retrieved:string}}
+export const categories:Record<Category,{label:string;icon:string;color:string}>={food:{label:'Food & drink',icon:'☕',color:'#f2a35c'},shopping:{label:'Shops',icon:'◆',color:'#63cae6'},culture:{label:'Culture & attractions',icon:'★',color:'#c4a0ff'},services:{label:'Services',icon:'✚',color:'#8be3b8'},transport:{label:'Transport',icon:'▣',color:'#f1d271'},events:{label:'Events',icon:'✦',color:'#ff9ac0'}}
 const food=['restaurant','cafe','bar','pub','fast_food','ice_cream','food_court','biergarten','bakery']
 const shopping=['shop','clothing_store','clothes','supermarket','convenience','marketplace','mall','department_store','gift','bookshop','books','jewelry','florist','electronics','chemist','beauty','hairdresser','shoe','shoes','kiosk','butcher','greengrocer','alcohol','variety_store','newsagent','retail','fashion','sports','confectionery','chocolate','coffee','bicycle']
 const culture=['museum','gallery','attraction','artwork','theatre','cinema','library','arts_centre','tourism','zoo','viewpoint','historic','monument','memorial','place_of_worship','park','stadium','hotel','hostel','information','nightclub']

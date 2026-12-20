@@ -13,12 +13,16 @@ import { streetSegments,type StreetSegment } from './traffic'
 import { canDriveAt,isRoad,parkNear,stepDrive,exitPosition,type VehicleState } from './driving'
 import type {WorldData} from './drive-world'
 import {loadCityDetail,type CityDetail} from './city-detail'
+import {eventDates,eventPlaces,loadEvents,EVENTS_SOURCE,type EventSnapshot} from './events'
+import {choosePins,discoveryCandidates,type Pin,type Rect} from './discovery'
+import {stepSkate,type SkateState} from './skating'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 let map: maplibregl.Map
 let avatar: AvatarLayer
 let position: Location = {...START}, cameraHeading = START_HEADING, playerHeading = START_HEADING, walked = 0
 let roads:StreetSegment[]=[],car:VehicleState|undefined,driving=false,driven=0,lastImpact=0
+let skating=false,skated=0,skate:SkateState|undefined,pendingSkate=false
 let ready = false, overview = false, wideView = true, wiki = starterPlaces(START)
 let navigation: NavigationMap | undefined, lastNavData=0
 let target: Landmark | undefined
@@ -27,9 +31,47 @@ let selectedPlace:Place|undefined,activeTab:'places'|'wiki'|'activity'='places',
 let footfall:Footfall={readings:[],source:'unavailable'},footAt:Location|undefined,footFetched=0,fetchingFoot=false
 let roadProfile:Awaited<ReturnType<typeof loadRoadProfile>>
 let placeSignature='',lastSignUpdate=0,visibleSigns:Place[]=[]
+let events:EventSnapshot|undefined,eventListings:Place[]=[],lastEventFetch=0
+let pinCandidates:ReturnType<typeof discoveryCandidates>=[],lastCandidateUpdate=0
+function refreshPlaces(){
+  const base=mergePlaces(mappedPlaces,businessPlaces.filter(p=>distance(p.location,position)<1100))
+  const namedWiki:Place[]=wiki.places.map(p=>({...p,id:'wiki:'+p.id,category:'culture',kind:'Landmark',source:'Wikipedia'}))
+  allPlaces=[...mergePlaces(base,namedWiki),...eventListings]
+  if(target&&!allPlaces.some(p=>p.id===target?.id)){
+    const landmark=allPlaces.find(p=>p.title===target?.title&&distance(p.location,target.location)<75)
+    if(landmark)target=landmark
+  }
+  lastCandidateUpdate=0
+}
+async function refreshEvents(force=false){
+ if(!force&&Date.now()-lastEventFetch<15*60000)return
+ lastEventFetch=Date.now()
+ const updated=await loadEvents()
+ if(updated)events=updated
+ eventListings=events?eventPlaces(events):[]
+ refreshPlaces()
+ const status=$('events-status')
+ status.replaceChildren()
+ if(events){
+   const stamp=new Date(events.retrieved)
+   status.append('Events indexed '+new Intl.DateTimeFormat('en-AU',{timeZone:'Australia/Melbourne',dateStyle:'medium',timeStyle:'short'}).format(stamp)+' · ')
+   if(Date.now()-stamp.getTime()>24*3600000)status.append('may be outdated · ')
+ }else status.append('Event feed unavailable · ')
+ const link=document.createElement('a');link.href=EVENTS_SOURCE;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Official listings ↗';status.append(link)
+ renderPlaces(true);updatePlaceMap()
+}
 let signElements=new Map<string,HTMLButtonElement>()
 let frontageCache=new Map<string,Location>()
-function placeFrontage(p:Place){let anchor=frontageCache.get(p.id);if(!anchor){anchor=navigation?.frontage(p.location)||p.location;frontageCache.set(p.id,anchor)}return anchor}
+function placeFrontage(p:Place){
+ if(p.category==='events')return p.location
+ let anchor=frontageCache.get(p.id)
+ if(!anchor){
+  const front=navigation?.frontage(p.location)
+  anchor=front&&distance(front,p.location)<32&&!blockAt(front)?front:p.location
+  frontageCache.set(p.id,anchor)
+ }
+ return anchor
+}
 let lastStreetLabels=0
 let trail:Location[]=[{...START}]
 let wikiAt: Location | undefined, lastWiki = 0, loadingWiki = false, activeWiki: AbortController | undefined
@@ -119,15 +161,15 @@ function loadBuildings() {
     }
   } catch {}
   if(navigation&&(lastNavData===0||performance.now()-lastNavData>2200)){
-    lastNavData=performance.now();navigation.refresh(position);if(frontageCache.size>2500)frontageCache.clear()
+    lastNavData=performance.now();navigation.refresh(position);frontageCache.clear()
     try{
       const pois=map.querySourceFeatures('openmaptiles',{sourceLayer:'poi'})
       avatar.setFurniture(pois);avatar.setFacades(buildings);mappedPlaces=osmPlaces(pois)
-      allPlaces=mergePlaces(mappedPlaces,businessPlaces.filter(p=>distance(p.location,position)<1100));avatar.setStorefronts(allPlaces,cityDetail?cityDetail.nearBuildings(position,140):buildings)
+      refreshPlaces();avatar.setStorefronts(allPlaces,cityDetail?cityDetail.nearBuildings(position,140):buildings)
       const transport=map.querySourceFeatures('openmaptiles',{sourceLayer:'transportation'})
       if(transport.length){
         roads=streetSegments(transport,position,420)
-        if(!car&&!driving)car=parkNear(position,roads,blockAt,cameraHeading)
+        // Player transport is spawned only on demand.
         avatar.setVehicle(car,driving,0,false)
         avatar.setTraffic(transport,blockAt,cityDetail,cameraHeading)
         worldData={buildings,transport,detail:cityDetail,water:map.querySourceFeatures('openmaptiles',{sourceLayer:'water'}),parks:[...map.querySourceFeatures('openmaptiles',{sourceLayer:'park'}),...map.querySourceFeatures('openmaptiles',{sourceLayer:'landcover'}).filter(f=>['grass','wood'].includes(String(f.properties?.class)))]}
@@ -140,7 +182,8 @@ function loadBuildings() {
   }
 }
 function trackPlace(place:Landmark){
-  target=target?.id===place.id?undefined:place
+  const mapped=allPlaces.find(p=>p.id===place.id||p.title===place.title&&distance(p.location,place.location)<75)||place
+  target=target?.id===mapped.id?undefined:mapped;lastCandidateUpdate=0
   updateWikiMarkers();updateHud();renderWiki(true);renderPlaces(true)
 }
 function setTab(tab:typeof activeTab,open=true){
@@ -159,33 +202,33 @@ function setTab(tab:typeof activeTab,open=true){
 }
 function showPlace(place:Place){
   selectedPlace=place;setTab('places')
-  $<HTMLInputElement>('place-search').value='';$<HTMLSelectElement>('place-filter').value='all'
+  $<HTMLInputElement>('place-search').value='';$<HTMLSelectElement>('place-filter').value=place.category==='events'?'events':'all';lastCandidateUpdate=0
   renderPlaces(true)
   const card=document.getElementById('place-card-'+place.id)
   card?.scrollIntoView({block:'nearest'})
 }
 function renderPlaces(force=false){
   const q=$<HTMLInputElement>('place-search').value, category=$<HTMLSelectElement>('place-filter').value as Category|'all'
-  const nearby=nearbyPlaces(allPlaces,position,category,q,q?1100:420)
+  const nearby=nearbyPlaces(allPlaces,position,category,q,category==='events'?1800:q?1100:420)
   if(selectedPlace&&!nearby.some(x=>x.id===selectedPlace?.id)&&!q)nearby.unshift({...selectedPlace,meters:distance(position,selectedPlace.location)})
   let displayed=nearby.slice(0,18)
   if(selectedPlace&&!q&&nearby.some(x=>x.id===selectedPlace?.id))displayed=[nearby.find(x=>x.id===selectedPlace?.id)!,...displayed.filter(x=>x.id!==selectedPlace?.id)].slice(0,18)
   const sig=displayed.map(x=>x.id+':'+Math.round(x.meters/5)).join('|')+'|'+category+'|'+q+'|'+(target?.id||'')+'|'+(selectedPlace?.id||'')
   if(sig===placeSignature&&!force)return;placeSignature=sig
-  $('places-status').textContent=nearby.length?nearby.length+' mapped places nearby · '+(businessPlaces.length?'2025 census + OSM':'OpenStreetMap'):'No matches nearby. Try another category or walk farther.'
+  $('places-status').textContent=nearby.length?nearby.length+(category==='events'?' event listings within 1.8 km':' mapped places nearby'):'No matches nearby. Try another category or walk farther.'
   const list=$('place-list'),scroll=$('places-content').scrollTop;list.replaceChildren()
   for(const place of displayed){
     const card=document.createElement('article');card.id='place-card-'+place.id;card.className='place-card'+(selectedPlace?.id===place.id?' selected':'')
     const icon=document.createElement('span');icon.className='place-icon';icon.style.setProperty('--accent',categories[place.category].color);icon.textContent=categories[place.category].icon
     const body=document.createElement('div'),title=document.createElement('h3');title.textContent=place.title
     const kind=document.createElement('div');kind.className='place-kind';kind.textContent=place.kind
-    const source=document.createElement('div');source.className='source';source.textContent=place.source==='City of Melbourne'?place.year+' census · not verified open':'OpenStreetMap · hours unverified'
+    const source=document.createElement('div');source.className='source';source.textContent=place.source==='City of Melbourne'?place.year+' census · not verified open':place.source==='Wikipedia'?'Wikipedia article':place.event?eventDates(place.event)+' · check session times':'OpenStreetMap · hours unverified'
     body.append(title,kind)
     if(place.address){const address=document.createElement('p');address.className='place-address';address.textContent=place.address;body.append(address)}
     body.append(source)
     const actions=document.createElement('div');actions.className='place-actions'
-    const a=document.createElement('a');a.href=place.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent='Map ↗'
-    const lookup=document.createElement('a');lookup.href='https://www.google.com/search?q='+encodeURIComponent(place.title+' '+(place.address||'Melbourne Australia'));lookup.target='_blank';lookup.rel='noopener noreferrer';lookup.textContent='Website & hours ↗'
+    const a=document.createElement('a');a.href=place.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=place.event?'Event details ↗':place.source==='Wikipedia'?'Read article ↗':'Map ↗'
+    const lookup=document.createElement('a');lookup.href='https://www.google.com/search?q='+encodeURIComponent(place.title+' '+(place.address||'Melbourne Australia'));lookup.target='_blank';lookup.rel='noopener noreferrer';lookup.textContent=place.event||place.source==='Wikipedia'?'Real-world map ↗':'Website & hours ↗';if(place.event||place.source==='Wikipedia')lookup.href='https://www.openstreetmap.org/?mlat='+place.location.lat+'&mlon='+place.location.lng+'#map=19/'+place.location.lat+'/'+place.location.lng
     actions.append(a,lookup);body.append(actions)
     const dist=document.createElement('span');dist.className='wiki-dist';dist.textContent=formatDistance(place.meters)
     const track=document.createElement('button');track.className='track-btn place-track';track.textContent=target?.id===place.id?'Tracked ✓':'Track ↗';track.addEventListener('click',()=>trackPlace(place))
@@ -197,33 +240,56 @@ function updatePlaceMap(){
   if(!ready||!overview)return
   const src=map.getSource('city-places') as maplibregl.GeoJSONSource|undefined
   const category=$<HTMLSelectElement>('place-filter').value as Category|'all'
-  src?.setData({type:'FeatureCollection',features:nearbyPlaces(allPlaces,position,category,$<HTMLInputElement>('place-search').value,1000).slice(0,180).map(p=>({type:'Feature',properties:{id:p.id,title:p.title,color:categories[p.category].color},geometry:{type:'Point',coordinates:[p.location.lng,p.location.lat]}}))})
+  src?.setData({type:'FeatureCollection',features:nearbyPlaces(allPlaces,position,category,$<HTMLInputElement>('place-search').value,category==='events'?1800:1000).slice(0,180).map(p=>({type:'Feature',properties:{id:p.id,title:p.title,color:categories[p.category].color},geometry:{type:'Point',coordinates:[p.location.lng,p.location.lat]}}))})
 }
-function updateWorldSigns(){
+function updateWorldSigns(now=performance.now()){
   if(!ready||overview){$('world-signs').hidden=true;return}
-  $('world-signs').hidden=false
+  const enabled=$<HTMLInputElement>('show-pointers').checked
+  $('world-signs').hidden=!enabled
   const width=map.getContainer().clientWidth,height=map.getContainer().clientHeight
-  const options=nearbyPlaces(allPlaces,position,'all','',driving?45:43)
-  const nearestPlace=options[0]
-  visibleSigns=nearestPlace?[nearestPlace]:[]
-  // Physical storefront signs remain in the scene. Floating screenspace labels
-  // are reserved for the single place the player is actively tracking.
-  const chosen:{p:Place;xy:{x:number;y:number}}[]=[]
-  if(target){const p=allPlaces.find(x=>x.id===target?.id);if(p){const anchor=placeFrontage(p),xy=avatar.nativeDriving?avatar.projectDriving(anchor):map.project(anchor);if(xy&&xy.x>60&&xy.x<width-60&&xy.y>height*.25&&xy.y<height*.72&&distance(position,p.location)<150)chosen.push({p,xy})}}
-  $('interact-place').hidden=!nearestPlace
-  if(nearestPlace){$('interact-name').textContent=nearestPlace.title+' · '+formatDistance(distance(position,nearestPlace.location));$('interact-place').onclick=()=>showPlace(nearestPlace)}
-  for(const [id,el] of signElements)if(!chosen.some(x=>x.p.id===id)){el.remove();signElements.delete(id)}
-  for(const {p,xy} of chosen){
-    let el=signElements.get(p.id)
-    if(!el){el=document.createElement('button');el.className='world-sign';el.style.setProperty('--accent',categories[p.category].color)
-      const icon=document.createElement('span');icon.className='marker-icon';icon.textContent=categories[p.category].icon
-      const title=document.createElement('span');title.className='marker-title';title.textContent=p.title
-      const d=document.createElement('small');d.className='sign-distance';title.append(d);el.append(icon,title)
-      el.title=p.title+' — inspect place';el.setAttribute('aria-label','Inspect '+p.title);el.addEventListener('click',()=>showPlace(p));$('world-signs').append(el);signElements.set(p.id,el)
-    }
-    el.style.left=xy.x+'px';el.style.top=(xy.y-12)+'px'
-    el.querySelector('small')!.textContent=formatDistance(distance(position,p.location))
+  const category=$<HTMLSelectElement>('place-filter').value,query=$<HTMLInputElement>('place-search').value
+  if(now-lastCandidateUpdate>650||lastCandidateUpdate===0){
+    lastCandidateUpdate=now
+    pinCandidates=discoveryCandidates(allPlaces,position,driving?200:135,category,query,target?.id)
   }
+  const candidates:Pin[]=[],max=width<650?4:7
+  for(const {place:p} of pinCandidates){
+    const meters=distance(position,p.location)
+    if(meters<6||meters>(target?.id===p.id?260:driving?200:135))continue
+    const anchor=placeFrontage(p)
+    // Skip points outside the camera view and keep labels at street/venue level.
+    const xy=avatar.nativeDriving?avatar.projectDriving(anchor,p.category==='culture'?4.5:3):map.project(anchor)
+    if(!xy||xy.x<0||xy.x>width||xy.y<height*.17||xy.y>height*.88)continue
+    candidates.push({place:p,x:xy.x,y:xy.y,meters,priority:p.category==='events'?-24:p.category==='culture'?-10:0})
+  }
+  const obstacles:Rect[]=[]
+  for(const id of ['location-panel','wiki-panel','minimap-btn','drive-panel','navigation-guide','interact-place']){
+    const el=$(id);if(el.hidden||!el.getClientRects().length)continue
+    const r=el.getBoundingClientRect();obstacles.push({left:r.left,top:r.top,right:r.right,bottom:r.bottom})
+  }
+  const chosen=enabled?choosePins(candidates,width,height,obstacles,max,new Set(signElements.keys()),target?.id):[]
+  visibleSigns=chosen.map(x=>x.place)
+  const nearestPlace=visibleSigns[0]||nearbyPlaces(allPlaces,position,category as Category|'all',query,43)[0]
+  $('interact-place').hidden=!nearestPlace||!enabled
+  if(nearestPlace){$('interact-name').textContent=nearestPlace.title+' · '+formatDistance(distance(position,nearestPlace.location));$('interact-place').onclick=()=>showPlace(nearestPlace)}
+  const ids=new Set(chosen.map(x=>x.place.id))
+  for(const [id,el] of signElements)if(!ids.has(id)){el.remove();signElements.delete(id)}
+  for(const {place:p,x,y,meters} of chosen){
+    let el=signElements.get(p.id)
+    if(!el){
+      el=document.createElement('button');el.className='world-sign';el.dataset.placeId=p.id;el.style.setProperty('--accent',categories[p.category].color)
+      const icon=document.createElement('span');icon.className='marker-icon';icon.textContent=categories[p.category].icon
+      const title=document.createElement('span');title.className='marker-title'
+      const name=document.createElement('span');name.className='marker-name';name.textContent=p.title
+      const d=document.createElement('small');d.className='sign-distance';title.append(name,d);el.append(icon,title)
+      el.title=p.title+' — '+(p.address||p.kind)+' · inspect';el.setAttribute('aria-label','Inspect '+p.title)
+      el.addEventListener('click',()=>showPlace(allPlaces.find(v=>v.id===p.id)||p));$('world-signs').append(el);signElements.set(p.id,el)
+    }
+    el.classList.toggle('tracked',p.id===target?.id)
+    el.style.left=x+'px';el.style.top=y+'px'
+    el.querySelector('small')!.textContent=formatDistance(meters)+' · '+(p.event?p.kind:categories[p.category].label)
+  }
+  $('app').dataset.visiblePointers=String(chosen.length)
 }
 function renderActivity(){
   const reading=nearestReading(footfall,position),count=avatar?.trafficCounts(),road=nearestRoadReading(roadProfile,position)
@@ -312,17 +378,17 @@ async function refreshWiki(force=false) {
     clearTimeout(timeout);loadingWiki=false;activeWiki=undefined
     const stamp=wiki.retrieved?new Date(wiki.retrieved).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}):''
     $('wiki-status').textContent=wiki.source==='live'?'Wikipedia · retrieved '+stamp:wiki.source==='cache'?'Cached Wikipedia · '+stamp:'Starter landmarks · live feed unavailable'
-    updateWikiMarkers();renderWiki(true)
+    refreshPlaces();updateWikiMarkers();renderWiki(true);if(!guideCollapsed)renderPlaces(true)
   }
 }
 function updateHud() {
   $('coordinates').textContent=Math.abs(position.lat).toFixed(5)+'° S · '+position.lng.toFixed(5)+'° E'
-  $('distance').textContent=formatDistance(driving?driven:walked);$('distance-label').textContent=driving?'driven':'walked'
+  $('distance').textContent=formatDistance(driving?driven:skating?skated:walked);$('distance-label').textContent=driving?'driven':skating?'skated':'walked'
   $('heading').textContent=cardinal(cameraHeading)+' · '+Math.round(cameraHeading%360)+'°'
   $('compass-arrow').style.transform='rotate('+(-cameraHeading)+'deg)'
   renderWiki();if(!guideCollapsed)renderPlaces();if(activeTab==='activity'||performance.now()%1000<320)renderActivity()
   $('local-time').textContent=new Intl.DateTimeFormat('en-AU',{timeZone:'Australia/Melbourne',hour:'2-digit',minute:'2-digit'}).format(new Date())+' local'
-  $('city-speed').textContent=driving?'Driving':pressed.has('shift')?'Running':'On foot';updateVehicleHud()
+  $('city-speed').textContent=driving?'Driving':skating?'Skateboard · '+Math.round((skate?.speed||0)*3.6)+' km/h':pressed.has('shift')?'Running':'On foot';updateVehicleHud()
   const street=navigation?.street(position)
   $('street-context').textContent=street?'Nearest street: '+street:'Walk toward a named street'
   if(navigation&&!avatar?.nativeDriving&&performance.now()-lastStreetLabels>800){
@@ -332,7 +398,7 @@ function updateHud() {
   }
   const last=trail[trail.length-1]
   if(!last||distance(last,position)>=5){trail.push({...position});if(trail.length>120)trail.shift()}
-  navigation?.draw(position,cameraHeading,[...wiki.places,...nearbyPlaces(allPlaces,position,'all','',150).slice(0,32)],target,trail,driving?undefined:car?.position)
+  navigation?.draw(position,cameraHeading,[...wiki.places,...nearbyPlaces(allPlaces,position,'all','',150).slice(0,32)],target,trail,driving||skating?undefined:car?.position)
   const guide=$('navigation-guide');guide.hidden=!target
   if(target){
     const d=distance(position,target.location), heading=bearing(position,target.location)
@@ -343,16 +409,16 @@ function updateHud() {
 }
 let vehicleUiState=''
 function updateVehicleHud(){
-  const state=[driving,overview,ready,!!car&&distance(position,car.position)<=35].join('|')
+  const state=[driving,skating,overview,ready].join('|')
   if(state!==vehicleUiState){vehicleUiState=state;
-  $('app').classList.toggle('driving',driving)
+  $('app').classList.toggle('driving',driving);$('app').classList.toggle('skating',skating);$('app').dataset.transport=driving?'car':skating?'skateboard':'walk'
   $('drive-panel').hidden=!driving||overview
   $('car-btn').hidden=overview||!ready
-  $('car-btn').innerHTML=driving?'▰ <span>Exit car</span>':car&&distance(position,car.position)<=35?'▰ <span>Enter car</span>':'▰ <span>Find car</span>'
-  $('car-btn').setAttribute('aria-label',driving?'Exit car':car&&distance(position,car.position)<=35?'Enter car':'Find car')
+  $('car-btn').innerHTML=driving?'▱ <span>Skateboard · G</span>':skating?'↟ <span>Walk · G</span>':'▰ <span>Summon car · G</span>'
+  $('car-btn').setAttribute('aria-label',driving?'Switch to skateboard':skating?'Switch to walking':'Summon and enter car')
   $('walk-controls').hidden=driving;$('drive-controls').hidden=!driving
   const runButton=document.querySelector<HTMLButtonElement>('[data-key="shift"]')
-  if(runButton){runButton.textContent=driving?'BRAKE':'RUN';runButton.setAttribute('aria-label',driving?'Brake':'Run')}
+  if(runButton){runButton.textContent=driving?'BRAKE':skating?'PUSH':'RUN';runButton.setAttribute('aria-label',driving?'Brake':skating?'Push faster':'Run')}
   }
   if(car&&driving){
     const speed=Math.round(Math.abs(car.speed)*3.6)
@@ -377,25 +443,40 @@ function stopDriveView(){
   if(!avatar)return
   avatar.stopDriving();$('app').classList.remove('native-driving');dataCenter=undefined
 }
+function syncTransport(){
+  avatar.setSkateboard(skating)
+  avatar.update(position,playerHeading,false,false,0,cameraHeading);avatar.setVehicle(car,driving,0,false)
+  startDriveView();updateVehicleHud();follow();updateHud();lastCandidateUpdate=0
+}
+function mountSkateboard(){
+  driving=false;skating=true;pendingSkate=false;skate={position:{...position},heading:playerHeading,speed:0};pressed.clear()
+  notice('Skateboard · WASD to ride, Shift to push, Space to brake · G to walk')
+  syncTransport()
+}
+function switchFromCar(){
+  if(!car)return
+  const out=exitPosition(car,blockAt,roads)
+  if(!out){pendingSkate=false;notice('No clear space to exit here. Move to a wider street.');return}
+  position=out;playerHeading=car.heading;cameraHeading=car.heading
+  car=undefined // summoned vehicle is returned when changing transport
+  mountSkateboard()
+}
 function toggleCar(){
   if(!ready||overview)return
   if(driving&&car){
-    if(Math.abs(car.speed)>.4){notice('Stop the car before exiting');return}
-    const out=exitPosition(car,blockAt,roads)
-    if(!out){notice('No clear space to exit here. Move to a wider street.');return}
-    driving=false;position=out;playerHeading=car.heading;cameraHeading=car.heading;pressed.clear()
-    notice('On foot · your car is parked nearby')
-  }else{
-    if(!car){
-      car=parkNear(position,roads,blockAt,cameraHeading)
-      if(!car){notice('No suitable road nearby. Walk toward a street and try again.');return}
-      avatar.setVehicle(car,false,0,false)
-    }
-    if(distance(position,car.position)>35){notice('Car located '+formatDistance(distance(position,car.position))+' away · '+cardinal(bearing(position,car.position))+' · approach the blue car');updateVehicleHud();return}
-    driving=true;wideView=false;$('camera-btn').innerHTML='◉ <span>Close</span>';position={...car.position};cameraHeading=car.heading;playerHeading=car.heading;pressed.clear()
-    notice('Driving · WASD to steer, Space or Shift to brake')
+    if(Math.abs(car.speed)>.4){pendingSkate=true;pressed.clear();notice('Braking to switch to skateboard…');return}
+    switchFromCar();return
   }
-  avatar.update(position,playerHeading,false,false,0);avatar.setVehicle(car,driving,0,false);startDriveView();updateVehicleHud();follow();updateHud()
+  if(skating){skating=false;skate=undefined;pressed.clear();notice('On foot · G to summon a car');syncTransport();return}
+  // Recompute a nearby legal lane placement every time, rather than forcing
+  // the player to travel back to a previously parked vehicle.
+  const summoned=parkNear(position,roads,blockAt,cameraHeading,p=>avatar.occupiedForSummon(p))
+  if(!summoned){mountSkateboard();notice('No suitable road nearby · skateboard equipped instead');return}
+  car=summoned;driving=true;skating=false;skate=undefined;pendingSkate=false;wideView=false
+  $('camera-btn').innerHTML='◉ <span>Close</span>'
+  position={...car.position};cameraHeading=car.heading;playerHeading=car.heading;pressed.clear()
+  notice('Car summoned · WASD to drive, Space to brake · G for skateboard')
+  syncTransport()
 }
 function frame(now: number) {
   const rawDt=Math.max(0,(now-lastFrame)/1000),dt=Math.min(0.16,rawDt);lastFrame=now
@@ -407,7 +488,7 @@ function frame(now: number) {
     let moved=false
     if(driving&&car){
       const prior=car.position
-      const braking=pressed.has(' ')||running
+      const braking=pressed.has(' ')||running||pendingSkate
       let next={...car,hit:false},remaining=dt
       while(remaining>0){
         const step=Math.min(remaining,.025);remaining-=step
@@ -435,9 +516,15 @@ function frame(now: number) {
       if(moved||Math.abs(error)>.05)follow()
       if(avatar.nativeDriving)avatar.drawDriving(car.heading,car.speed,wideView,dt,blockAt,rawDt,true)
       if(now-lastVehicleHud>100){lastVehicleHud=now;updateVehicleHud()}
+      if(pendingSkate&&Math.abs(car.speed)<.4){car.speed=0;switchFromCar()}
     }else{
     if(turn)cameraHeading=(cameraHeading+turn*100*dt+360)%360
-    if(f||r) {
+    if(skating&&skate){
+      const prior=position,desired=f||r?direction(f,r,cameraHeading):undefined
+      let remaining=dt
+      while(remaining>0){const step=Math.min(remaining,.025);remaining-=step;skate=stepSkate(skate,desired,pressed.has(' '),running,step,blockAt)}
+      position=skate.position;playerHeading=skate.heading;moved=distance(prior,position)>.001;skated+=distance(prior,position)
+    }else if(f||r) {
       playerHeading=direction(f,r,cameraHeading)
       const step=(running?6:2.4)*dt
       const next=move(position,playerHeading,step)
@@ -454,15 +541,15 @@ function frame(now: number) {
     if(turn||moved)follow()
     if(avatar.nativeDriving)avatar.drawDriving(cameraHeading,0,wideView,dt,blockAt,rawDt,false)
     }
-    if(now-lastSignUpdate>(driving?180:100)){lastSignUpdate=now;updateWorldSigns()}
+    if(now-lastSignUpdate>45){lastSignUpdate=now;updateWorldSigns(now)}
     if(now-lastBuildings>(driving?2200:1600)){lastBuildings=now;loadBuildings()}
-    if(now-lastHud>300){lastHud=now;updateHud();void refreshWiki();void refreshFootfall();updateWikiMarkers()}
+    if(now-lastHud>300){lastHud=now;updateHud();void refreshWiki();void refreshFootfall();void refreshEvents();updateWikiMarkers()}
   }
   requestAnimationFrame(frame)
 }
 function setOverview(value: boolean) {
   if(!ready)return
-  overview=value;if(value&&avatar.nativeDriving)stopDriveView();if(car)car.speed=0;updateVehicleHud();$('world-signs').hidden=value;$('interact-place').hidden=value;pressed.clear();$('map-tip').hidden=!value;$('minimap-btn').hidden=value
+  overview=value;if(value&&avatar.nativeDriving)stopDriveView();if(car)car.speed=0;if(skate)skate.speed=0;pendingSkate=false;updateVehicleHud();$('world-signs').hidden=value;$('interact-place').hidden=value;pressed.clear();$('map-tip').hidden=!value;$('minimap-btn').hidden=value
   setStreetDetail(map,!value);avatar.setWorldDetail(!value);map.setLayoutProperty('city-places','visibility',value?'visible':'none');updatePlaceMap()
   $('camera-btn').hidden=value
   $('toggle-view').innerHTML=value?'↙ <span>Walk</span>':'⌗ <span>Map</span>'
@@ -475,9 +562,9 @@ function setOverview(value: boolean) {
   }
 }
 function reset() {
-  stopDriveView();position={...START};walked=0;driven=0;driving=false;car=undefined;cameraHeading=START_HEADING;playerHeading=START_HEADING;trail=[{...START}];target=undefined;pressed.clear()
+  stopDriveView();position={...START};walked=0;driven=0;skated=0;driving=false;skating=false;skate=undefined;pendingSkate=false;car=undefined;cameraHeading=START_HEADING;playerHeading=START_HEADING;trail=[{...START}];target=undefined;pressed.clear()
   if(overview)setOverview(false)
-  if(ready){driveDataDirty=true;driveGeoAt=undefined;avatar.update(position,START_HEADING,false,false,0);avatar.setVehicle(undefined,false,0,false);follow();loadBuildings()}
+  if(ready){driveDataDirty=true;driveGeoAt=undefined;avatar.setSkateboard(false);avatar.update(position,START_HEADING,false,false,0);avatar.setVehicle(undefined,false,0,false);follow();loadBuildings()}
   wikiAt=undefined;lastWiki=0;footAt=undefined;updateHud();void refreshWiki(true);void refreshFootfall(true)
   notice('Returned to Flinders Street / St Paul’s Cathedral')
 }
@@ -491,12 +578,13 @@ function installControls() {
   window.addEventListener('keydown',e=>{
     if(e.target instanceof HTMLElement && (e.target.closest('input,select,textarea')||e.target.isContentEditable||(e.target.closest('button,a,dialog')&&[' ','Enter'].includes(e.key)&&!(driving&&e.key===' '))))return
     const key=keyAlias[e.key.toLowerCase()]||e.key.toLowerCase()
-    if(['w','a','s','d','q','e','shift','m','c','f','g','r',' '].includes(key)){
+    if(['w','a','s','d','q','e','shift','m','c','f','g','r','l',' '].includes(key)){
       if($<HTMLDialogElement>('help').open)return
       e.preventDefault()
       if(key==='r'){if(!e.repeat)repair();return}
-      if(key==='g'){if(!e.repeat)toggleCar();return}
-      if(key==='f'){if(!e.repeat&&!overview){const p=visibleSigns[0]||nearbyPlaces(allPlaces,position,'all','',60)[0];if(p)showPlace(p);else notice('Walk closer to a place')}return}
+      if(key==='g'){if(!e.repeat){if(e.shiftKey&&!driving&&!skating&&ready&&!overview)mountSkateboard();else toggleCar()}return}
+      if(key==='l'){if(!e.repeat){const box=$<HTMLInputElement>('show-pointers');box.checked=!box.checked;updateWorldSigns()}return}
+      if(key==='f'){if(!e.repeat&&!overview){const p=visibleSigns[0]||nearbyPlaces(allPlaces,position,$<HTMLSelectElement>('place-filter').value as Category|'all',$<HTMLInputElement>('place-search').value,60)[0];if(p)showPlace(p);else notice('Walk closer to a place')}return}
       if(key==='m'){if(!e.repeat)setOverview(!overview);return}
       if(key==='c'){if(!e.repeat&&!overview)switchCamera();return}
       if(!overview)pressed.add(key)
@@ -534,9 +622,11 @@ function installControls() {
   $('toggle-wiki').addEventListener('click',()=>{guideCollapsed=!guideCollapsed;setTab(activeTab,false)})
   for(const tab of ['places','wiki','activity'] as const)$(tab+'-tab').addEventListener('click',()=>setTab(tab))
   $('activity-pill').addEventListener('click',()=>setTab('activity'))
-  $('place-search').addEventListener('input',()=>{selectedPlace=undefined;renderPlaces(true);updatePlaceMap()})
-  $('place-filter').addEventListener('change',()=>{selectedPlace=undefined;renderPlaces(true);updatePlaceMap()})
-  $('help-btn').addEventListener('click',()=>{pressed.clear();if(car)car.speed=0;$<HTMLDialogElement>('help').showModal()})
+  $('place-search').addEventListener('input',()=>{selectedPlace=undefined;lastCandidateUpdate=0;renderPlaces(true);updatePlaceMap()})
+  $('place-filter').addEventListener('change',()=>{selectedPlace=undefined;lastCandidateUpdate=0;renderPlaces(true);updatePlaceMap()})
+  $('show-pointers').addEventListener('change',()=>updateWorldSigns())
+  $('events-btn').addEventListener('click',()=>{selectedPlace=undefined;$<HTMLInputElement>('place-search').value='';$<HTMLSelectElement>('place-filter').value='events';lastCandidateUpdate=0;setTab('places');updatePlaceMap()})
+  $('help-btn').addEventListener('click',()=>{pressed.clear();if(car)car.speed=0;if(skate)skate.speed=0;$<HTMLDialogElement>('help').showModal()})
   $('retry-btn').addEventListener('click',()=>location.reload())
 }
 async function initialize() {
@@ -585,8 +675,8 @@ async function initialize() {
     avatar=new AvatarLayer(position);map.addLayer(avatar);avatar.update(position,playerHeading,false,false,0)
     navigation=new NavigationMap(map,$<HTMLCanvasElement>('mini-map'))
     ready=true;status('City ready','ready');$('camera-btn').innerHTML='◉ <span>Wide</span>';setTab('places',false)
-    void loadBusinessSnapshot().then(data=>{businessPlaces=data;allPlaces=mergePlaces(mappedPlaces,data.filter(p=>distance(p.location,position)<1100));avatar.setStorefronts(allPlaces,cityDetail?cityDetail.nearBuildings(position,140):buildings);renderPlaces(true);updateWorldSigns();updatePlaceMap()})
-    void refreshFootfall(true)
+    void loadBusinessSnapshot().then(data=>{businessPlaces=data;refreshPlaces();avatar.setStorefronts(allPlaces,cityDetail?cityDetail.nearBuildings(position,140):buildings);renderPlaces(true);updateWorldSigns();updatePlaceMap()})
+    void refreshFootfall(true);void refreshEvents(true)
     void loadRoadProfile().then(data=>{roadProfile=data;avatar.setCarDensity(carDensity(nearestRoadReading(data,position)));renderActivity()})
     loadBuildings();follow();updateWikiMarkers();updateHud();void refreshWiki(true)
     requestAnimationFrame(frame)
@@ -600,7 +690,7 @@ async function initialize() {
     if(hit){const place=allPlaces.find(p=>p.id===hit.properties?.id);if(place){showPlace(place);return}}
     const candidate={lng:event.lngLat.lng,lat:event.lngLat.lat}
     if(blockAt(candidate)){notice('Choose a street or open space');return}
-    activeWiki?.abort();driving=false;stopDriveView();if(car)car.speed=0;position=candidate;selectedPlace=undefined;footAt=undefined;trail=[{...position}];wikiAt=undefined;lastWiki=0
+    activeWiki?.abort();driving=false;skating=false;skate=undefined;pendingSkate=false;car=undefined;avatar.setSkateboard(false);stopDriveView();position=candidate;selectedPlace=undefined;footAt=undefined;trail=[{...position}];wikiAt=undefined;lastWiki=0
     setOverview(false);avatar.update(position,playerHeading,false,false,0);avatar.setVehicle(car,false,0,false);follow();updateHud();void refreshWiki(true)
   })
 }

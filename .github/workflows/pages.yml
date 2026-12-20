@@ -2,6 +2,8 @@ name: Deploy simulator to GitHub Pages
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: '17 */6 * * *'
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,6 +23,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - name: Refresh official event index
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: python3 scripts/update-events.py
       - run: npm run build
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

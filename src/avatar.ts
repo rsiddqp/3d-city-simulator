@@ -33,6 +33,8 @@ export class AvatarLayer implements CustomLayerInterface {
   private storefronts = new StorefrontSigns()
   private avatar = new THREE.Group()
   private body = new THREE.Group()
+  private skateboard = new THREE.Group()
+  private skating=false
   private legs: THREE.Group[] = []
   private arms: THREE.Group[] = []
   private heading = 0
@@ -52,6 +54,13 @@ export class AvatarLayer implements CustomLayerInterface {
       const object = new THREE.Mesh(g, m); object.position.set(x,y,z); parent.add(object); return object
     }
     this.avatar.add(this.body)
+    const deck=new THREE.Mesh(new THREE.BoxGeometry(.25,.055,.86),new THREE.MeshStandardMaterial({color:0xdba637,roughness:.85}))
+    deck.position.y=.105;this.skateboard.add(deck)
+    const grip=new THREE.Mesh(new THREE.BoxGeometry(.23,.012,.82),dark);grip.position.y=.138;this.skateboard.add(grip)
+    for(const x of [-.129,.129])for(const z of [-.27,.27]){
+      const wheel=new THREE.Mesh(new THREE.CylinderGeometry(.052,.052,.045,12),shoes);wheel.rotation.z=Math.PI/2;wheel.position.set(x,.052,z);this.skateboard.add(wheel)
+    }
+    this.skateboard.visible=false;this.avatar.add(this.skateboard)
     mesh(this.body, new THREE.CapsuleGeometry(0.21, 0.34, 4, 8), jacket, 0, 1.14, 0).scale.z = 0.65
     mesh(this.body, new THREE.BoxGeometry(0.28,0.36,0.18), backpack, 0, 1.18, 0.16)
     mesh(this.body, new THREE.SphereGeometry(0.155, 12, 8), skin, 0, 1.56, -0.01)
@@ -80,14 +89,20 @@ export class AvatarLayer implements CustomLayerInterface {
   }
   update(position: Location, heading: number, walking: boolean, running: boolean, delta: number, cameraHeading=heading) {
     this.position = position; this.trees.update(position); this.furniture.update(position); this.traffic.update(position,delta,cameraHeading);if(!this.driveRenderer?.enabled)this.facades.update(position);this.urban.update(position);this.storefronts.update(position); this.heading = heading; this.walking = walking; this.running = running
-    if (walking) this.step += delta * (running ? 12 : 8)
-    const stride = walking ? Math.sin(this.step) * (running ? 0.7 : 0.48) : 0
+    if (walking&&!this.skating) this.step += delta * (running ? 12 : 8)
+    const stride = walking&&!this.skating ? Math.sin(this.step) * (running ? 0.7 : 0.48) : 0
     this.legs[0].rotation.x = stride; this.legs[1].rotation.x = -stride
     this.arms[0].rotation.x = -stride; this.arms[1].rotation.x = stride
-    this.body.position.y = walking ? Math.abs(Math.sin(this.step))*0.045 : 0
+    this.body.position.y = this.skating?.125:walking ? Math.abs(Math.sin(this.step))*0.045 : 0
+    this.body.rotation.y=this.skating?.95:0
+    if(this.skating){
+      this.legs[0].rotation.x=.10;this.legs[1].rotation.x=-.13
+      this.arms[0].rotation.z=.38;this.arms[1].rotation.z=-.38
+    }else{this.arms[0].rotation.z=0;this.arms[1].rotation.z=0}
     this.avatar.rotation.y = -heading * Math.PI / 180
     if (!this.driveRenderer?.enabled && (this.walking||this.traffic.group.visible)) this.map?.triggerRepaint()
   }
+  setSkateboard(enabled:boolean){this.skating=enabled;this.skateboard.visible=enabled}
   setFurniture(features:MapGeoJSONFeature[]) { this.furniture.receive(features,this.position);if(!this.driveRenderer?.enabled)this.map?.triggerRepaint() }
   setFacades(features:MapGeoJSONFeature[]){if(!this.driveRenderer?.enabled)this.facades.receive(features,this.position)}
   setStorefronts(places:Place[],features:MapGeoJSONFeature[]){this.storefronts.receive(places,features,this.position)}
@@ -95,6 +110,7 @@ export class AvatarLayer implements CustomLayerInterface {
   setVehicle(car:VehicleState|undefined,driving:boolean,dt:number,braking:boolean){this.avatar.visible=!driving;this.traffic.setPlayerCar(car?.position);this.vehicle.update(car,this.position,dt,braking);if(!this.driveRenderer?.enabled)this.map?.triggerRepaint()}
   setCarDensity(value:number){this.traffic.setCarDensity(value,this.position)}
   setCrowdDensity(value:number){this.traffic.setDensity(value,this.position)}
+  occupiedForSummon(p:Location){return this.traffic.occupiedForSummon(p)}
   trafficCounts(){return this.traffic.counts()}
   trafficImpact(previous:Location,next:Location,heading:number,speed:number){return this.traffic.impact(previous,next,heading,speed)}
   trafficSignal(p:Location,h:number){return this.traffic.signal(p,h)}
@@ -113,7 +129,7 @@ export class AvatarLayer implements CustomLayerInterface {
   refreshDriving(data:WorldData){this.driveRenderer?.refresh(data,this.position)}
   drawDriving(heading:number,speed:number,wide:boolean,dt:number,blocked:(p:Location)=>boolean,rawDt?:number,driving=true){this.driveRenderer?.render(this.position,heading,speed,wide,dt,blocked,rawDt,driving)}
   cycleDriveQuality(){return this.driveRenderer?.cycleQuality()}
-  projectDriving(p:Location){return this.driveRenderer?.project(p,this.position)}
+  projectDriving(p:Location,height=2){return this.driveRenderer?.project(p,this.position,height)}
   render(_gl: WebGLRenderingContext | WebGL2RenderingContext, matrix: Parameters<CustomRenderMethod>[1]) {
     if(!this.renderer||this.driveRenderer?.enabled) return
     const c = MercatorCoordinate.fromLngLat(this.position, 0.18)

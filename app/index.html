@@ -18,7 +18,7 @@
       <div class="top-actions">
         <div class="status" id="map-status" role="status"><i></i><span>Loading city</span></div>
         <button id="toggle-view" class="icon-btn" title="Switch to aerial view" aria-label="Switch to aerial view">⌗ <span>Map</span></button>
-        <button id="car-btn" class="icon-btn car-btn" title="Find, enter or exit your car (G)" hidden>▰ <span>Find car</span></button>
+        <button id="car-btn" class="icon-btn car-btn" title="Cycle transport: summon car, skateboard, walk (G)" hidden>▰ <span>Summon car</span></button>
         <button id="camera-btn" class="icon-btn" title="Switch walking camera distance" aria-label="Switch walking camera distance">◉ <span>View</span></button>
         <button id="drive-quality" class="icon-btn" title="Cycle graphics quality: Auto, Smooth, High" hidden>Quality: Auto</button>
         <button id="help-btn" class="icon-btn" aria-label="Help" title="Controls">?</button>
@@ -33,13 +33,13 @@
       <div class="city-time"><span id="local-time">Melbourne time</span><small id="city-speed">On foot</small></div>
     </section>
     <aside id="wiki-panel" class="wiki-panel hud-panel" aria-label="Nearby discoveries">
-      <div class="panel-header"><div><div class="eyebrow"><i class="wiki-dot"></i> CITY GUIDE</div><h2 id="panel-title">Nearby places</h2></div><button id="toggle-wiki" class="icon-btn" aria-label="Collapse city guide" aria-expanded="true">−</button></div>
+      <div class="panel-header"><div><div class="eyebrow"><i class="wiki-dot"></i> CITY GUIDE</div><h2 id="panel-title">Nearby places</h2></div><button id="events-btn" class="text-button events-shortcut" type="button" title="Show nearby current and upcoming events">Events</button><button id="toggle-wiki" class="icon-btn" aria-label="Collapse city guide" aria-expanded="true">−</button></div>
       <div id="guide-tabs" role="tablist" aria-label="City information"><button id="places-tab" role="tab" aria-selected="true" data-tab="places">Places</button><button id="wiki-tab" role="tab" aria-selected="false" data-tab="wiki">Wiki</button><button id="activity-tab" role="tab" aria-selected="false" data-tab="activity">Activity</button></div>
       <div id="places-content" class="guide-content">
-        <div class="place-search"><input id="place-search" type="search" placeholder="Search shops, cafés, places…" aria-label="Search nearby places"><select id="place-filter" aria-label="Place category"><option value="all">All places</option><option value="food">Food & drink</option><option value="shopping">Shops</option><option value="culture">Culture</option><option value="services">Services</option><option value="transport">Transport</option></select></div>
-        <div id="places-status" class="wiki-status" role="status">Loading mapped places…</div>
+        <div class="place-search"><input id="place-search" type="search" placeholder="Search shops, cafés, places…" aria-label="Search nearby places"><select id="place-filter" aria-label="Place category"><option value="all">All places</option><option value="food">Food & drink</option><option value="shopping">Shops</option><option value="culture">Culture</option><option value="services">Services</option><option value="transport">Transport</option><option value="events">Events</option></select></div>
+        <div class="discovery-options"><label><input id="show-pointers" type="checkbox" checked> World pointers (L)</label></div><div id="events-status" class="wiki-status"></div><div id="places-status" class="wiki-status" role="status">Loading mapped places…</div>
         <div id="place-list" class="place-list"></div>
-        <div class="wiki-footer"><span>OSM + Melbourne CLUE census</span><a href="https://data.melbourne.vic.gov.au/explore/dataset/business-establishments-with-address-and-industry-classification/" target="_blank" rel="noopener noreferrer">Data ↗</a></div>
+        <div class="wiki-footer"><span>OSM · CLUE · Wikipedia · What’s On</span><a href="https://data.melbourne.vic.gov.au/explore/dataset/business-establishments-with-address-and-industry-classification/" target="_blank" rel="noopener noreferrer">Data ↗</a></div>
       </div>
       <div id="activity-content" class="guide-content" hidden>
         <div class="activity-summary"><span id="foot-state" class="data-state">Fetching counts…</span><strong id="foot-count">—</strong><span>recorded crossings at nearest sensor / reported hour</span><small id="foot-sensor">City of Melbourne pedestrian counts</small><small id="foot-time"></small></div>
@@ -64,8 +64,8 @@
     </section>
     <footer class="bottom">
       <div class="compass hud-panel"><span class="compass-arrow" id="compass-arrow">↑</span><div><strong id="heading">N · 0°</strong><small>Heading</small></div></div>
-      <div id="walk-controls" class="controls hud-panel"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Walk</span><span><kbd>Q</kbd><kbd>E</kbd> Orbit</span><span><kbd>SHIFT</kbd> Run</span><span><kbd>M</kbd> Map</span><span><kbd>C</kbd> View</span><span><kbd>G</kbd> Car</span></div>
-      <div id="drive-controls" class="controls hud-panel" hidden><span><kbd>W</kbd><kbd>S</kbd> Throttle / reverse</span><span><kbd>A</kbd><kbd>D</kbd> Steer</span><span><kbd>SPACE</kbd> Brake</span><span><kbd>G</kbd> Exit</span><span><kbd>M</kbd> Map</span></div>
+      <div id="walk-controls" class="controls hud-panel"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Walk</span><span><kbd>Q</kbd><kbd>E</kbd> Orbit</span><span><kbd>SHIFT</kbd> Run</span><span><kbd>M</kbd> Map</span><span><kbd>C</kbd> View</span><span><kbd>G</kbd> Transport</span></div>
+      <div id="drive-controls" class="controls hud-panel" hidden><span><kbd>W</kbd><kbd>S</kbd> Throttle / reverse</span><span><kbd>A</kbd><kbd>D</kbd> Steer</span><span><kbd>SPACE</kbd> Brake</span><span><kbd>G</kbd> Skateboard</span><span><kbd>M</kbd> Map</span></div>
       <button id="reset-btn" class="hud-panel reset-btn" title="Return to Federation Square">↺ <span>Reset</span></button>
     </footer>
     <section class="touch-controls" aria-label="Touch movement controls">
@@ -81,8 +81,8 @@
     <dialog id="help">
       <form method="dialog">
         <div class="eyebrow">UNWALKED / MELBOURNE</div><h2>Explore at your own pace.</h2>
-        <p>Walk or drive through a real map of Melbourne. Discover historical places and stories as you approach them.</p>
-        <ul><li>WASD or arrow keys — walk</li><li>Q/E or drag the city — orbit camera</li><li>Shift — run</li><li>G or Car button — find or enter your nearby car; stop before exiting.</li><li>While driving: W/S accelerate, brake and reverse; A/D steer; Space or Shift brakes; R repairs when stationary. Traffic signals and collisions are simulated.</li><li>M — aerial map, click to relocate</li><li>C — switch close and wider walking camera</li><li>Places — find shops, restaurants, attractions and services. Select a marker or Track a place to follow its direction.</li><li>Activity — measured pedestrian counts and animated, simulated pedestrians and traffic.</li><li>F — interact with the nearest visible place.</li><li>On mobile — hold the direction buttons</li></ul>
+        <p>Walk, skateboard or drive through a real map of Melbourne. Discover historical places and stories as you approach them.</p>
+        <ul><li>WASD or arrow keys — walk</li><li>Q/E or drag the city — orbit camera</li><li>Shift — run</li><li>G or transport button — summon a nearby car and enter automatically; press again to brake and switch to skateboard; press again to walk. Shift+G equips a skateboard directly from walking. If no safe road is available, use the skateboard. Skateboard: WASD to coast, Shift to push faster, Space to brake.</li><li>While driving: W/S accelerate, brake and reverse; A/D steer; Space or Shift brakes; R repairs when stationary. Traffic signals and collisions are simulated.</li><li>M — aerial map, click to relocate</li><li>C — switch close and wider walking camera</li><li>Places — find shops, restaurants, attractions and services. Select a world pointer or Track a place to follow its direction. L toggles pointers. Filter Events for current and upcoming listings (check source for times).</li><li>Activity — measured pedestrian counts and animated, simulated pedestrians and traffic.</li><li>F — interact with the nearest visible place.</li><li>On mobile — hold the direction buttons</li></ul>
         <p class="muted">This is a stylised 3D simulation. Traffic drives on the left and follows simulated intersection signals; pedestrian collisions are non-graphic. Street textures, markings, lamps and façades are illustrative, not surveyed. Shop data, sensor counts and Wikipedia come from public sources. CBD geometry uses the City of Melbourne 2023 building and road-surface inventories; signal locations use Transport Victoria data. Individual people, cars and trams are simulated; hours and trading status are not verified.</p>
         <button class="primary">Start exploring</button>
       </form>

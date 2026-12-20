@@ -157,6 +157,7 @@ export class CityTraffic {
  setDensity(value:number,_p:Location){this.sim.setDensity('pedestrian',Math.min(70,Math.max(38,value+26)))}
  setCarDensity(value:number,_p:Location){this.sim.setDensity('car',Math.min(44,Math.max(26,value+14)))}
  setPlayerCar(p:Location|undefined){this.playerCar=p}
+ occupiedForSummon(p:Location){return this.sim.actors.some(a=>distance(a.position,p)<(a.kind==='tram'?12:a.kind==='car'?5:2.5))}
  impact(previous:Location,next:Location,heading:number,speed:number){return this.sim.impact(previous,next,heading,speed)}
  signal(p:Location,h:number){return this.sim.nearbySignal(p,h)}
  counts(){return {pedestrians:this.sim.actors.filter(a=>a.kind==='pedestrian').length,cars:this.sim.actors.filter(a=>a.kind==='car').length,trams:this.sim.actors.filter(a=>a.kind==='tram').length}}
