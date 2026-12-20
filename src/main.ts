@@ -31,8 +31,23 @@ const fatal = (message: string) => {
 const point = () => new maplibregl.LngLat(position.lng, position.lat)
 const follow = () => {
   if(!ready||overview)return
-  const ahead=move(position,cameraHeading,9)
-  map.jumpTo({center:ahead,bearing:cameraHeading,pitch:72,zoom:20.35})
+  const ahead=move(position,cameraHeading,5.5)
+  // Position the camera physically behind the avatar instead of just tilting a map.
+  let behind=move(position,cameraHeading+180,11)
+  let elevation=6.5
+  if(blockAt(behind)){
+    behind=move(position,cameraHeading+180,6)
+    elevation=6.5
+  }
+  if(blockAt(behind)){
+    behind=move(position,cameraHeading+180,2)
+    elevation=8
+  }
+  const camera=map.calculateCameraOptionsFromTo(
+    new maplibregl.LngLat(behind.lng,behind.lat),elevation,
+    new maplibregl.LngLat(ahead.lng,ahead.lat),0
+  )
+  map.jumpTo(camera)
 }
 function blockAt(p: Location) {
   if (!inBounds(p)) return true
@@ -210,7 +225,7 @@ function initialize() {
   try {
     map=new maplibregl.Map({
       container:'map',style:'https://tiles.openfreemap.org/styles/liberty',
-      center:START,zoom:20.35,pitch:72,maxPitch:80,bearing:0,
+      center:START,zoom:20.35,pitch:72,maxPitch:80,maxZoom:23,bearing:0,
       maxBounds:[[BOUNDS.minLng,BOUNDS.minLat],[BOUNDS.maxLng,BOUNDS.maxLat]],
       dragPan:false,dragRotate:false,scrollZoom:false,touchZoomRotate:false,doubleClickZoom:false,boxZoom:false,keyboard:false,
       attributionControl:{compact:true},antialias:true

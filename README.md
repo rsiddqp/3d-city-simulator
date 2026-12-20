@@ -20,7 +20,7 @@ Use the URL printed by Vite. `npm test` exercises geographic movement and buildi
 ## Architecture
 - Vite + TypeScript, vanilla HTML/CSS interface.
 - MapLibre GL JS + OpenFreeMap (OpenStreetMap/OpenMapTiles): real-world vector tiles, buildings, roads, parks, water and labels.
-- Three.js custom MapLibre layer: original procedural humanoid avatar, animated legs/arms, map-space model transform, lighting and ground ring.
+- Three.js custom MapLibre layer: original procedural humanoid avatar, animated legs/arms, map-space model transform, lighting and ground ring. The camera is physically offset behind the player using MapLibre camera coordinates.
 - Great-circle movement and polygon collision checks against loaded building footprints. CMS-free and serverless.
 - MediaWiki Geosearch + article extracts: nearby article discovery using virtual latitude/longitude. Geosearch is triggered after movement of 150 m or 15 minutes, rate-limited to one automatic lookup per 15 seconds. Cache stored in localStorage; starter landmark descriptions are clearly labelled as fallback.
 - GitHub Actions: tests, production build and deployment to Pages.
