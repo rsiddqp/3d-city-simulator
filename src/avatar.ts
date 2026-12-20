@@ -13,6 +13,7 @@ import { streetSegments } from './traffic'
 import type { VehicleState } from './driving'
 import { DriveRenderer } from './drive-renderer'
 import type { WorldData } from './drive-world'
+import type {CityDetail} from './city-detail'
 import type { MapGeoJSONFeature } from 'maplibre-gl'
 export class AvatarLayer implements CustomLayerInterface {
   id = 'walking-avatar'
@@ -77,8 +78,8 @@ export class AvatarLayer implements CustomLayerInterface {
     this.renderer.autoClear = false
     void this.trees.load().then(()=>{this.trees.update(this.position);map.triggerRepaint()})
   }
-  update(position: Location, heading: number, walking: boolean, running: boolean, delta: number) {
-    this.position = position; this.trees.update(position); this.furniture.update(position); this.traffic.update(position,delta);if(!this.driveRenderer?.enabled)this.facades.update(position);this.urban.update(position);this.storefronts.update(position); this.heading = heading; this.walking = walking; this.running = running
+  update(position: Location, heading: number, walking: boolean, running: boolean, delta: number, cameraHeading=heading) {
+    this.position = position; this.trees.update(position); this.furniture.update(position); this.traffic.update(position,delta,cameraHeading);if(!this.driveRenderer?.enabled)this.facades.update(position);this.urban.update(position);this.storefronts.update(position); this.heading = heading; this.walking = walking; this.running = running
     if (walking) this.step += delta * (running ? 12 : 8)
     const stride = walking ? Math.sin(this.step) * (running ? 0.7 : 0.48) : 0
     this.legs[0].rotation.x = stride; this.legs[1].rotation.x = -stride
@@ -90,7 +91,7 @@ export class AvatarLayer implements CustomLayerInterface {
   setFurniture(features:MapGeoJSONFeature[]) { this.furniture.receive(features,this.position);if(!this.driveRenderer?.enabled)this.map?.triggerRepaint() }
   setFacades(features:MapGeoJSONFeature[]){if(!this.driveRenderer?.enabled)this.facades.receive(features,this.position)}
   setStorefronts(places:Place[],features:MapGeoJSONFeature[]){this.storefronts.receive(places,features,this.position)}
-  setTraffic(features:MapGeoJSONFeature[],blocked:(p:Location)=>boolean){this.traffic.receive(features,this.position,blocked);this.urban.receive(streetSegments(features,this.position,260),this.position,blocked)}
+  setTraffic(features:MapGeoJSONFeature[],blocked:(p:Location)=>boolean,detail?:CityDetail,heading=0){this.traffic.receive(features,this.position,blocked,detail,heading);this.urban.receive(streetSegments(features,this.position,260),this.position,blocked)}
   setVehicle(car:VehicleState|undefined,driving:boolean,dt:number,braking:boolean){this.avatar.visible=!driving;this.traffic.setPlayerCar(car?.position);this.vehicle.update(car,this.position,dt,braking);if(!this.driveRenderer?.enabled)this.map?.triggerRepaint()}
   setCarDensity(value:number){this.traffic.setCarDensity(value,this.position)}
   setCrowdDensity(value:number){this.traffic.setDensity(value,this.position)}

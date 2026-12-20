@@ -2,10 +2,12 @@ import {distance,move,type Location} from './geo.ts'
 import {bearing} from './navigation.ts'
 import type {ActorKind,StreetSegment} from './traffic.ts'
 
+type Junction={position:Location;kind:'INT'|'POS';approaches:Edge[];axis:number}
 type Edge={segment:StreetSegment;dir:1|-1;start:Location;end:Location;heading:number}
-type Leg={points:Location[];lengths:number[];length:number;edge:Edge;next?:Edge}
-export type TrafficActor={id:number;kind:ActorKind;position:Location;heading:number;speed:number;cruise:number;style:number;phase:number;leg:Leg;along:number;side:number;impact:number;impulse:number;impactHeading:number;offset:Location;dwell:number}
+type Leg={points:Location[];lengths:number[];length:number;edge:Edge;next?:Edge;following?:Leg}
+export type TrafficActor={id:number;kind:ActorKind;position:Location;heading:number;speed:number;cruise:number;style:number;phase:number;leg:Leg;along:number;side:number;impact:number;impulse:number;impactHeading:number;offset:Location;dwell:number;stalled?:number}
 export type Signal={id:string;position:Location;heading:number;green:boolean;amber:boolean}
+export type TrafficEnvironment={signals?:{id:string;position:Location;kind:'INT'|'POS'}[];covers?:(p:Location)=>boolean;sidewalk?:(p:Location)=>boolean;road?:(p:Location)=>boolean}
 export type TrafficImpact={kind:ActorKind;strength:number;heading:number}
 const delta=(a:number,b:number)=>(a-b+540)%360-180
 const approach=(a:number,b:number,d:number)=>a<b?Math.min(a+d,b):Math.max(a-d,b)
@@ -24,11 +26,11 @@ function leg(points:Location[],edge:Edge,next?:Edge):Leg{
  return {points,lengths,length:lengths[lengths.length-1],edge,next}
 }
 function straight(e:Edge,kind:ActorKind,side:number){return leg([endpoint(e,kind,side,true),endpoint(e,kind,side,false)],e)}
-function connector(from:Location,e:Edge,next:Edge,kind:ActorKind,side:number){
- const to=endpoint(next,kind,side,true),d=Math.max(.8,Math.min(8,distance(from,to)*.55))
+function connector(from:Location,e:Edge,next:Edge,kind:ActorKind,side:number,following?:Leg){
+ const to=following?.points[0]||endpoint(next,kind,side,true),d=Math.max(.8,Math.min(8,distance(from,to)*.55))
  const c1=move(from,e.heading,d),c2=move(to,next.heading,-d)
  const points=[from];for(let i=1;i<=12;i++){const t=i/12;points.push(lerp(lerp(lerp(from,c1,t),lerp(c1,c2,t),t),lerp(lerp(c1,c2,t),lerp(c2,to,t),t),t))}
- return leg(points,e,next)
+ return {...leg(points,e,next),following}
 }
 function sample(l:Leg,along:number){
  let i=1;while(i<l.lengths.length-1&&l.lengths[i]<along)i++
@@ -39,7 +41,11 @@ export class TrafficSimulation{
  actors:TrafficActor[]=[]
  private graph=new Map<string,Edge[]>()
  private edges:Edge[]=[]
- private junctions=new Map<string,Location>()
+ private junctions=new Map<string,Junction>()
+ private environment:TrafficEnvironment={}
+ private routes=new Map<string,Leg|null>()
+ private focusHeading=0
+ private playerCar?:Location
  private counter=0
  private seed=91823
  private blocked:(p:Location)=>boolean=()=>false
@@ -47,65 +53,159 @@ export class TrafficSimulation{
  private time=0
  private spawnTimer=0
  private initialized=false
- private limits:Record<ActorKind,number>={car:24,pedestrian:34,tram:4}
+ private limits:Record<ActorKind,number>={car:36,pedestrian:56,tram:5}
  private random(){this.seed=(Math.imul(this.seed,1664525)+1013904223)>>>0;return this.seed/4294967296}
- receive(segments:StreetSegment[],p:Location,blocked:(p:Location)=>boolean){
-  this.blocked=blocked
+ receive(segments:StreetSegment[],p:Location,blocked:(p:Location)=>boolean,environment:TrafficEnvironment={},heading=0,playerCar?:Location){
+  this.blocked=blocked;this.environment=environment;this.focusHeading=heading;this.playerCar=playerCar
   if(!segments.length)return
   if(this.origin&&distance(this.origin,p)>650){this.actors=[];this.initialized=false}
-  this.origin={...p};this.graph.clear();this.junctions.clear()
+  this.origin={...p};this.graph.clear();this.junctions.clear();this.routes.clear()
   this.edges=segments.flatMap(s=>[directed(s,1),directed(s,-1)])
   for(const e of this.edges){const key=node(e.start),old=this.graph.get(key)||[];old.push(e);this.graph.set(key,old)}
-  // Only genuine intersections (three road arms or more) receive simulated signals.
-  for(const [key,edges] of this.graph){
-   const roads=edges.filter(e=>e.segment.kind==='road'&&e.segment.width>=7)
-   if(new Set(roads.map(e=>Math.round(e.heading/24))).size>=3)this.junctions.set(key,roads[0].start)
+  // Authoritative site inventory: merge split/parallel carriageways into one
+  // physical junction and never make a signal simply because a road bends.
+  const sites=environment.signals??[]
+  for(const site of sites){
+   if(distance(site.position,p)>650)continue
+   const approaches:Edge[]=[]
+   const candidates=this.edges.filter(e=>e.segment.kind==='road'&&e.segment.width>=5&&distance(e.end,site.position)<24&&e.segment.length>3)
+   for(const e of candidates.sort((a,b)=>distance(a.end,site.position)-distance(b.end,site.position))){
+    if(approaches.some(x=>Math.abs(delta(x.heading,e.heading))<38))continue
+    approaches.push(e);if(approaches.length>=4)break
+   }
+   if(approaches.length)this.junctions.set(site.id,{position:site.position,kind:site.kind,approaches,axis:approaches[0].heading})
+  }
+  // Conservative offline fallback only when no official inventory was loaded.
+  if(environment.signals===undefined)for(const [key,edges] of this.graph){
+   const roads=edges.filter(e=>e.segment.kind==='road'&&e.segment.width>=8)
+   const unique=roads.filter((e,i)=>!roads.slice(0,i).some(x=>Math.abs(delta(x.heading,e.heading))<38))
+   if(unique.length!==4||[...this.junctions.values()].some(j=>distance(j.position,roads[0].start)<45))continue
+   this.junctions.set(key,{position:roads[0].start,kind:'INT',approaches:unique.map(e=>directed(e.segment,e.dir===1?-1:1)),axis:roads[0].heading})
   }
   if(!this.initialized){this.fill(p,true);this.initialized=this.actors.length>0}
  }
  setDensity(kind:ActorKind,n:number){this.limits[kind]=Math.max(0,Math.round(n))}
+ private route(e:Edge,k:ActorKind,side:number):Leg|undefined{
+  const key=e.segment.key+':'+e.dir+':'+k+':'+side
+  if(this.routes.has(key))return this.routes.get(key)||undefined
+  const l=straight(e,k,side)
+  if(k==='tram'){this.routes.set(key,l);return l}
+  const inset=Math.min(k==='car'?2.6:1.2,e.segment.length*.18),len=e.segment.length-2*inset
+  const points:Location[]=[]
+  // Find an actual usable lane/footway for each sample instead of dropping
+  // the entire street when the guessed sidewalk is inside a building.
+  const n=Math.max(1,Math.ceil(len/7)),env=this.environment
+  let previousOffset:number|undefined
+  for(let i=0;i<=n;i++){
+   const center=move(e.start,e.heading,inset+len*i/n)
+   const nominal=k==='car'?-Math.min(e.segment.width*.30,4):e.segment.kind==='path'?0:side*(e.segment.width/2+1.1)
+   let offsets=k==='car'?[-3.6,-4.8,-2.3,-6.1,-1.7,-7.4]:e.segment.kind==='path'?[0,.5,-.5,1,-1,2,-2]:Array.from({length:35},(_,j)=>side*(1.5+j*.6))
+   if(!env.covers?.(center))offsets=[nominal,...offsets]
+   const candidates=offsets.map(o=>({o,p:move(center,e.heading+90,o)})).filter(x=>!this.blocked(x.p)&&(k!=='pedestrian'||!env.road?.(x.p)||e.segment.kind==='path'&&e.segment.length<14))
+   const actual=candidates.filter(x=>k==='car'?env.road?.(x.p):env.sidewalk?.(x.p))
+   // An OSM footpath is already a valid pedestrian corridor. For roads prefer
+   // the measured footway, and only infer an unobstructed edge if it is absent.
+   const usable=actual.length?actual:candidates.filter(x=>Math.abs(x.o-nominal)<(k==='car'?2.5:e.segment.kind==='path'?2.1:4.0))
+   usable.sort((a,b)=>(Math.abs(a.o-nominal)*.48+Math.abs(a.o-(previousOffset??nominal))*1.4)-(Math.abs(b.o-nominal)*.48+Math.abs(b.o-(previousOffset??nominal))*1.4))
+   const best=usable.find(x=>!points.length||[.25,.5,.75].every(t=>!this.blocked(lerp(points[points.length-1],x.p,t))))
+   if(!best){this.routes.set(key,null);return undefined}
+   points.push(best.p);previousOffset=best.o
+  }
+  const result=leg(points,e);this.routes.set(key,result);return result
+ }
  private options(e:Edge,k:ActorKind){
-  return adjacent(e.end).flatMap(key=>this.graph.get(key)||[]).filter(n=>allowed(n,k)&&distance(e.end,n.start)<2.3)
+  const connected=adjacent(e.end).flatMap(key=>this.graph.get(key)||[]).filter(n=>allowed(n,k)&&distance(e.end,n.start)<2.8)
+  if(connected.some(n=>n.segment.key!==e.segment.key)||k==='tram')return connected
+  const nearby=this.edges.filter(n=>allowed(n,k)&&n.segment.key!==e.segment.key&&distance(e.end,n.start)<(k==='car'?10:5)&&Math.abs(delta(n.heading,e.heading))<95);return [...connected,...nearby]
  }
  private choose(a:TrafficActor){
-  const e=a.leg.edge,opts=this.options(e,a.kind).filter(n=>n.segment.key!==e.segment.key&&Math.abs(delta(n.heading,e.heading))<(a.kind==='tram'?65:140))
-  const candidates=opts.filter(n=>{const l=straight(n,a.kind,a.side);return a.kind==='tram'||[0,.5,1].every(t=>!this.blocked(sample(l,l.length*t).point))}).map(n=>({n,score:Math.abs(delta(n.heading,e.heading))*.55+this.random()*48})).sort((x,y)=>x.score-y.score)
-  return candidates[0]?.n||this.options(e,a.kind).find(n=>n.segment.key===e.segment.key&&n.dir!==e.dir)
+  const e=a.leg.edge,end=a.leg.points[a.leg.points.length-1]
+  const opts=this.options(e,a.kind).filter(n=>n.segment.key!==e.segment.key&&Math.abs(delta(n.heading,e.heading))<(a.kind==='tram'?85:150))
+  const ranked=opts.map(n=>({n,score:Math.abs(delta(n.heading,e.heading))*.4+this.random()*45})).sort((x,y)=>x.score-y.score)
+  const reverse=this.options(e,a.kind).find(n=>n.segment.key===e.segment.key&&n.dir!==e.dir)
+  if(reverse)ranked.push({n:reverse,score:1000})
+  for(const {n} of ranked){
+   const sides=a.kind==='pedestrian'?(n.segment.key===e.segment.key?[-a.side,a.side]:[a.side,-a.side]):[a.side]
+   for(const side of sides){
+    const following=this.route(n,a.kind,side);if(!following)continue
+    const transition=connector(end,e,n,a.kind,side,following)
+    if(a.kind!=='tram'&&transition.points.some(x=>this.blocked(x)))continue
+    a.side=side;return transition
+   }
+  }
+  // Walkers on a disconnected sidewalk simply turn around on the same
+  // safe path rather than standing permanently at a clipped tile endpoint.
+  if(a.kind==='pedestrian'){
+   const rev=directed(e.segment,e.dir===1?-1:1)
+   a.side=-a.side
+   return leg([...a.leg.points].reverse(),rev)
+  }
  }
  private signalAt(p:Location,h:number){
-  const key=adjacent(p).find(k=>this.junctions.has(k));if(!key)return
-  const t=(this.time+hash(key)%43)%42,axis=Math.abs(Math.sin(h*Math.PI/180))>.707,phase=axis?t:(t+21)%42
-  return {id:key,position:this.junctions.get(key)!,heading:h,green:phase<17,amber:phase>=17&&phase<20}
+  let nearest:{id:string;j:Junction}|undefined,meters=18
+  for(const [id,j] of this.junctions){const d=distance(p,j.position);if(d<meters&&j.approaches.some(e=>Math.abs(delta(e.heading,h))<40)){nearest={id,j};meters=d}}
+  if(!nearest)return
+  const {id,j}=nearest,t=(this.time+hash(id)%43)%44
+  const axis=Math.abs(Math.cos(delta(h,j.axis)*Math.PI/180))>.707,phase=j.kind==='POS'?t:(t+(axis?0:22))%44
+  return {id,position:j.position,heading:h,green:phase<(j.kind==='POS'?35:18),amber:phase>=(j.kind==='POS'?35:18)&&phase<(j.kind==='POS'?38:21)}
  }
  signals(p:Location):Signal[]{
   const out:Signal[]=[]
-  for(const [key,pos] of this.junctions){if(distance(pos,p)>290)continue;for(const e of this.graph.get(key)||[]){if(e.segment.kind!=='road'||e.segment.width<7)continue
-    const h=(e.heading+180)%360,s=this.signalAt(pos,h);if(s&&!out.some(v=>v.id===key&&Math.abs(delta(v.heading,h))<30))out.push({...s,position:move(move(pos,h,-3.6),h-90,e.segment.width/2+.6)})
-  }}return out.slice(0,80)
+  for(const [id,j] of this.junctions){if(distance(j.position,p)>230)continue
+   for(const e of j.approaches){
+    const h=e.heading,s=this.signalAt(j.position,h);if(!s||s.id!==id)continue
+    const offsets=Array.from({length:14},(_,i)=>Math.max(3,e.segment.width/2-.8)+i*.85)
+    const points=[Math.max(7,e.segment.width*.65),11,15].flatMap(d=>offsets.map(o=>move(move(j.position,h,-d),h-90,o))).filter(q=>!this.blocked(q)&&!this.environment.road?.(q))
+    const point=points.find(q=>this.environment.sidewalk?.(q))||(!this.environment.covers?.(j.position)?points[0]:undefined)
+    if(!point||out.some(v=>distance(v.position,point)<4))continue
+    out.push({...s,position:point})
+   }
+  }
+  return out
  }
  nearbySignal(p:Location,h:number){
-  let best:Signal|undefined,meters=22
-  for(const [key,pos] of this.junctions){const d=distance(p,pos);if(d<meters&&Math.abs(delta(bearing(p,pos),h))<38){const s=this.signalAt(pos,h);if(s){best=s;meters=d}}}
+  let best:Signal|undefined,meters=30
+  for(const j of this.junctions.values()){const d=distance(p,j.position);if(d<meters&&Math.abs(delta(bearing(p,j.position),h))<45){const s=this.signalAt(j.position,h);if(s){best=s;meters=d}}}
   return best
  }
+ private hiddenSpawn(p:Location,q:Location,k:ActorKind){
+  const d=distance(p,q),angle=Math.abs(delta(bearing(p,q),this.focusHeading))
+  if(d>(k==='tram'?170:145))return true
+  if(d>(k==='pedestrian'?22:36)&&angle>112)return true
+  if(d<(k==='pedestrian'?18:30))return false
+  // Around a corner or behind a building, the actor is not visible.
+  for(let i=9;i<d-6;i+=8)if(this.blocked(move(p,bearing(p,q),i)))return true
+  return false
+ }
  private fill(p:Location,initial:boolean){
-  for(const k of ['car','pedestrian','tram'] as const){
-   let need=this.limits[k]-this.actors.filter(a=>a.kind===k).length
-   const pool=this.edges.filter(e=>allowed(e,k)&&e.segment.length>(k==='tram'?9:5)&&distance(p,lerp(e.start,e.end,.5))<(initial?210:530)&&distance(p,lerp(e.start,e.end,.5))>(initial?14:320))
-   for(let attempt=0;need>0&&pool.length&&attempt<(initial?210:45);attempt++){
-    const e=pool[Math.floor(this.random()*pool.length)],side=this.random()<.5?-1:1,l=straight(e,k,side),along=l.length*(.12+this.random()*.76),s=sample(l,along),dist=distance(p,s.point)
-    if(dist<(initial?(k==='tram'?42:25):320)||this.blocked(s.point)||(k!=='tram'&&[0,.5,1].some(t=>this.blocked(sample(l,l.length*t).point)))||this.actors.some(a=>distance(a.position,s.point)<(k==='tram'||a.kind==='tram'?16:k==='car'||a.kind==='car'?6:1.6)))continue
-    const cruise=k==='tram'?7.2:k==='car'?7+this.random()*4:1.1+this.random()*.7
+  for(const k of ['pedestrian','car','tram'] as const){
+   const range=k==='pedestrian'?115:k==='car'?180:250
+   const localTarget=k==='pedestrian'?Math.round(this.limits[k]*.7):k==='car'?Math.round(this.limits[k]*.59):Math.min(4,this.limits[k])
+   const count=this.actors.filter(a=>a.kind===k&&distance(a.position,p)<range).length
+   let need=Math.min(localTarget-count,Math.max(0,this.limits[k]*2-this.actors.filter(a=>a.kind===k).length))
+   if(need<=0)continue
+   const pool=this.edges.filter(e=>allowed(e,k)&&e.segment.length>(k==='tram'?6:3)&&distance(p,lerp(e.start,e.end,.5))<range+e.segment.length/2)
+    .map(e=>({e,d:distance(p,lerp(e.start,e.end,.5))})).sort((a,b)=>a.d-b.d)
+   // Bias initial spawn toward the nearest sidewalks, not random streets
+   // hundreds of metres away. Seed each category independently.
+   for(let attempt=0;need>0&&pool.length&&attempt<(initial?740:160);attempt++){
+    const i=Math.floor(Math.pow(this.random(),initial?1.9:1.25)*pool.length),e=pool[i].e,side=this.random()<.5?-1:1,l=this.route(e,k,side)
+    if(!l||l.length<1)continue
+    const along=l.length*(.08+this.random()*.84),s=sample(l,along),dist=distance(p,s.point)
+    if(dist>range||dist<(k==='pedestrian'?7:k==='tram'?25:13)||!initial&&!this.hiddenSpawn(p,s.point,k))continue
+    if(this.blocked(s.point)||(this.playerCar&&distance(this.playerCar,s.point)<(k==='pedestrian'?2:8))||this.actors.some(a=>distance(a.position,s.point)<(k==='pedestrian'?(a.kind==='pedestrian'?1.5:1.4):a.kind==='pedestrian'?1.4:k==='tram'&&a.kind==='tram'?32:k==='tram'||a.kind==='tram'?8:7)))continue
+    const cruise=k==='tram'?6.5:k==='car'?6+this.random()*4.5:1.0+this.random()*.75
     this.actors.push({id:++this.counter,kind:k,position:s.point,heading:s.heading,speed:cruise*.65,cruise,style:Math.floor(this.random()*6),phase:this.random()*6,leg:l,along,side,impact:0,impulse:0,impactHeading:0,offset:{lat:0,lng:0},dwell:0});need--
    }
   }
  }
- step(p:Location,dt:number,player?:Location){
+ step(p:Location,dt:number,player?:Location,heading=this.focusHeading){
+  this.focusHeading=heading;this.playerCar=player
   dt=Math.min(.18,Math.max(0,dt));this.time+=dt
   // Keep every actor in the visible district. Replenishment and retirement occur
   // well outside the playable foreground, never because a tile finished loading.
   this.spawnTimer+=dt
-  if(this.spawnTimer>3){this.spawnTimer=0;this.actors=this.actors.filter(a=>distance(a.position,p)<540);this.fill(p,false)}
+  if(this.spawnTimer>2.5){this.spawnTimer=0;this.actors=this.actors.filter(a=>distance(a.position,p)<520&&(!((a.stalled||0)>36&&a.kind!=='pedestrian')||!this.hiddenSpawn(p,a.position,a.kind)));this.fill(p,false)}
   for(const a of this.actors){
    const l=a.leg,remaining=l.length-a.along,vehicle=a.kind!=='pedestrian'
    let desired=a.cruise
@@ -113,16 +213,20 @@ export class TrafficSimulation{
     const s=!l.next&&remaining<18?this.signalAt(l.edge.end,l.edge.heading):undefined
     if(s&&!s.green)desired=Math.min(desired,Math.sqrt(Math.max(0,remaining-.15)*5.5))
     if(l.next)desired=Math.min(desired,a.kind==='tram'?5:4.2)
-    if(!l.next&&remaining<12&&this.actors.some(b=>b!==a&&b.kind!=='pedestrian'&&b.leg.next&&distance(b.position,l.edge.end)<8))desired=Math.min(desired,Math.sqrt(Math.max(0,remaining-.1)*4))
+    if(s&&!l.next&&remaining<12&&this.actors.some(b=>b!==a&&b.kind!=='pedestrian'&&b.leg.next&&distance(b.position,l.edge.end)<8))desired=Math.min(desired,Math.sqrt(Math.max(0,remaining-.1)*4))
     for(const b of this.actors){
      if(a===b||b.kind==='pedestrian')continue
      const dx=(b.position.lng-a.position.lng)*88000,dz=(b.position.lat-a.position.lat)*111195
      if(Math.abs(dx)>29||Math.abs(dz)>29)continue
-     const h=sample(a.leg,a.along).heading*Math.PI/180,long=dx*Math.sin(h)+dz*Math.cos(h),side=Math.abs(dx*Math.cos(h)-dz*Math.sin(h))
-     const gap=(a.kind==='tram'?6:2)+(b.kind==='tram'?6:2)+2
-     if(long>0&&long<gap+12&&side<2.3)desired=Math.min(desired,Math.max(0,Math.min(b.speed, (long-gap)*1.15)))
+     const moveHeading=sample(a.leg,a.along).heading,h=moveHeading*Math.PI/180,long=dx*Math.sin(h)+dz*Math.cos(h),side=Math.abs(dx*Math.cos(h)-dz*Math.sin(h))
+     const gap=(a.kind==='tram'?6:2)+(b.kind==='tram'?6:2)+1.2
+     const same=Math.abs(delta(sample(b.leg,b.along).heading,moveHeading))<50
+     if(same&&long>0&&long<gap+12&&side<1.75)desired=Math.min(desired,Math.max(0,Math.min(b.speed+Math.max(0,(long-gap)*.65),(long-gap)*1.6)))
+     // Once in the junction, finish crossing. Other approaches yield instead
+     // of both actors waiting forever at perpendicular headings.
+     else if(!same&&long>0&&long<gap&&side<1.35&&(!l.next&&b.leg.next||!!l.next===!!b.leg.next&&a.id>b.id))desired=Math.min(desired,Math.max(1.1,(long-gap*.55)*1.4))
     }
-    if(player){const d=distance(a.position,player),ang=Math.abs(delta(bearing(a.position,player),sample(a.leg,a.along).heading));if(ang<30&&d<13)desired=Math.min(desired,Math.max(0,(d-(a.kind==='tram'?9:5))*1.2))}
+    if(player){const d=distance(a.position,player),ang=Math.abs(delta(bearing(a.position,player),sample(a.leg,a.along).heading))*Math.PI/180;if(Math.cos(ang)>0&&Math.abs(d*Math.sin(ang))<1.7&&d<13)desired=Math.min(desired,Math.max(0,(d-(a.kind==='tram'?8:4.5))*1.3))}
    }
    if(a.dwell>0){a.dwell-=dt;desired=0}
    if(a.impact>0){a.impact-=dt;desired=0}
@@ -133,19 +237,18 @@ export class TrafficSimulation{
    for(let n=0;n<5&&travel>0;n++){
     const left=a.leg.length-a.along,step=Math.min(travel,Math.max(0,left));a.along+=step;travel-=step
     if(a.along<a.leg.length-.0001)break
-    if(a.leg.next){a.leg=straight(a.leg.next,a.kind,a.side);a.along=0;continue}
-    const next=this.choose(a);if(!next){a.speed=0;a.dwell=1;break}
+    if(a.leg.next){a.leg=a.leg.following||straight(a.leg.next,a.kind,a.side);a.along=0;continue}
     const signal=vehicle?this.signalAt(a.leg.edge.end,a.leg.edge.heading):undefined
     if(signal&&!signal.green){a.speed=0;break}
-    const end=a.leg.points[a.leg.points.length-1],transition=connector(end,a.leg.edge,next,a.kind,a.side)
-    if(a.kind!=='tram'&&transition.points.some(x=>this.blocked(x))){a.speed=0;a.dwell=2;break}
+    const transition=this.choose(a);if(!transition){a.speed=0;a.dwell=1;break}
+    if(a.kind==='pedestrian'&&transition.next&&transition.points.some(q=>this.environment.road?.(q)&&!this.environment.sidewalk?.(q))){const crossing=this.signalAt(a.leg.edge.end,a.leg.edge.heading);if(crossing?.green){a.speed=0;a.dwell=.8;break}}
     a.leg=transition;a.along=0
    }
    const s=sample(a.leg,a.along)
    const yaw=a.kind==='tram'&&Math.abs(delta(s.heading,a.heading))>90?(s.heading+180)%360:s.heading;a.heading=(a.heading+delta(yaw,a.heading)*(1-Math.exp(-dt*(a.kind==='tram'?5:9)))+360)%360
    if(a.impulse>.015){const shifted=move({lat:s.point.lat+a.offset.lat,lng:s.point.lng+a.offset.lng},a.impactHeading,a.impulse*dt);if(!this.blocked(shifted)){a.offset={lat:shifted.lat-s.point.lat,lng:shifted.lng-s.point.lng}}a.impulse*=Math.exp(-dt*3)}
    if(a.impact<=0){const decay=Math.exp(-dt*.48);a.offset.lat*=decay;a.offset.lng*=decay}
-   a.position={lat:s.point.lat+a.offset.lat,lng:s.point.lng+a.offset.lng};a.phase+=a.speed*dt*5
+   a.position={lat:s.point.lat+a.offset.lat,lng:s.point.lng+a.offset.lng};a.phase+=a.speed*dt*5;a.stalled=a.speed<.25?(a.stalled||0)+dt:0
   }
  }
  impact(previous:Location,next:Location,h:number,speed:number):TrafficImpact|undefined{

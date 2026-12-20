@@ -1,0 +1,32 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {gunzipSync} from 'node:zlib'
+import {CityDetail} from '../src/city-detail.ts'
+import {TrafficSimulation} from '../src/traffic-sim.ts'
+import {START,START_HEADING,distance,inPolygon,move,type Location} from '../src/geo.ts'
+import type {StreetSegment} from '../src/traffic.ts'
+const detail=new CityDetail(JSON.parse(gunzipSync(readFileSync(new URL('../public/city-detail.json.gz',import.meta.url))).toString()))
+const streets:StreetSegment[]=JSON.parse(gunzipSync(readFileSync(new URL('./fixtures/cbd-streets.json.gz',import.meta.url))).toString())
+const buildings=detail.nearBuildings(START,500).filter(b=>b.properties.render_min_height<2.5).flatMap(b=>b.geometry.type==='Polygon'?[b.geometry.coordinates]:[]).map(poly=>({poly,x:Math.min(...poly[0].map(v=>v[0])),X:Math.max(...poly[0].map(v=>v[0])),y:Math.min(...poly[0].map(v=>v[1])),Y:Math.max(...poly[0].map(v=>v[1]))}))
+const blocked=(p:Location)=>buildings.some(b=>p.lng>=b.x&&p.lng<=b.X&&p.lat>=b.y&&p.lat<=b.Y&&inPolygon(p,b.poly))
+const env={signals:detail.signals,covers:(p:Location)=>detail.covers(p),sidewalk:(p:Location)=>detail.sidewalk(p),road:(p:Location)=>detail.road(p)}
+test('bundled Melbourne data includes real stacked station and cathedral forms and a safe surveyed start',()=>{
+ assert(detail.buildings.length>7000);assert(detail.surfaces.length>15000);assert(detail.signals.length>250)
+ assert(detail.buildings.some(b=>b.properties.landmark==='station'&&b.properties.render_height>35))
+ assert(detail.buildings.some(b=>b.properties.landmark==='cathedral'&&b.properties.render_height>80))
+ assert(detail.sidewalk(START));assert(!blocked(START))
+})
+test('real CBD graph populates all categories and retains active nearby crowds as player moves',()=>{
+ const sim=new TrafficSimulation();sim.receive(streets,START,blocked,env,START_HEADING)
+ const local=(k:string,p=START)=>sim.actors.filter(a=>a.kind===k&&distance(a.position,p)<180)
+ assert(local('pedestrian').length>=18);assert(local('car').length>=9);assert(local('tram').length>=2)
+ const signs=sim.signals(START)
+ assert(signs.length>0&&signs.length<24);assert(signs.every(s=>detail.signals.some(site=>site.id===s.id)&&!detail.road(s.position)))
+ for(let i=0;i<1000;i++)sim.step(START,.05,undefined,START_HEADING)
+ assert(local('pedestrian').filter(a=>a.speed>.35).length>=12)
+ assert(local('car').filter(a=>a.speed>.35).length>=3)
+ const p=move(START,70,140)
+ for(let i=0;i<1400;i++){const q=move(START,70,i*.1);if(i%150===0)sim.receive(streets,q,blocked,env,70);sim.step(q,.05,undefined,70)}
+ assert(local('pedestrian',p).length>=15);assert(local('car',p).length>=5)
+})

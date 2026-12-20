@@ -12,7 +12,7 @@ export class DriveRenderer {
  private camera=new THREE.PerspectiveCamera(57,1,.22,1300)
  private state?:ChaseState
  private sky=new THREE.Color(0xb8cfe0)
- private fog=new THREE.FogExp2(0xb8cfe0,.0042)
+ private fog=new THREE.FogExp2(0xb8cfe0,.0035)
  private active=false
  private quality:0|1|2=0
  private skyDome:THREE.Mesh
@@ -82,6 +82,7 @@ export class DriveRenderer {
  render(p:Location,heading:number,speed:number,wide:boolean,dt:number,blocked:(p:Location)=>boolean,rawDt=dt,driving=true){
   if(!this.active)return
   this.resize();this.world.update(p)
+  const wantedFov=driving?(this.camera.aspect<.75?65:57):(this.camera.aspect<.75?72:66);const nextFov=this.camera.fov+(wantedFov-this.camera.fov)*(1-Math.exp(-6*Math.max(.016,dt)));if(Math.abs(nextFov-this.camera.fov)>.03){this.camera.fov=nextFov;this.camera.updateProjectionMatrix()}
   // Low-frequency resolution adjustment with hysteresis avoids resizing every frame.
   if(rawDt>0&&rawDt<.5){
    this.smoothFrame=this.smoothFrame*.95+rawDt*1000*.05
@@ -103,7 +104,7 @@ export class DriveRenderer {
   for(let d=2;d<=s.distance;d+=.8){if(blocked(move(p,s.heading+180,d))){safe=Math.max(2,d-.8);break}}
   if(safe<s.distance)this.state.distance=safe
   this.camPoint.set(-fx*safe,s.height,-fz*safe)
-  this.look.set(fx*s.lookAhead,(driving?.85:1.30)+s.height*.025,fz*s.lookAhead)
+  this.look.set(fx*s.lookAhead,(driving?.85:1.85)+s.height*.025,fz*s.lookAhead)
   this.camera.position.copy(this.camPoint);this.camera.lookAt(this.look);this.camera.updateMatrixWorld()
   this.renderer.render(this.scene,this.camera)
   if(performance.now()-this.lastMetrics>1000){this.lastMetrics=performance.now();this.container.dataset.resolutionScale=this.ratio.toFixed(2);this.container.dataset.frameTime=this.smoothFrame.toFixed(1)}

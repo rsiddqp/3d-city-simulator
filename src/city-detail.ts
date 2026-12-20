@@ -1,0 +1,79 @@
+import type {MapGeoJSONFeature} from 'maplibre-gl'
+import {inPolygon,type Location} from './geo.ts'
+type Ring=number[][]
+export type DetailedSurface={kind:number;poly:Ring[];minX:number;minY:number;maxX:number;maxY:number}
+export type SignalSite={id:string;position:Location;kind:'INT'|'POS';name:string}
+type Packed={version:number;bounds:[number,number,number,number];origin:[number,number];buildings:[number,number,number,number,number[][]][];surfaces:[number,number[][]][];signals:[number,number,number,'INT'|'POS',string][]}
+const key=(x:number,y:number)=>x+':'+y
+const cell=(n:number)=>Math.floor(n*1000)
+function bbox(poly:Ring[]){
+ const outer=poly[0];let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity
+ for(const [x,y] of outer){minX=Math.min(minX,x);minY=Math.min(minY,y);maxX=Math.max(maxX,x);maxY=Math.max(maxY,y)}
+ return {minX,minY,maxX,maxY}
+}
+class SurfaceIndex{
+ private cells=new Map<string,DetailedSurface[]>()
+ constructor(surfaces:DetailedSurface[]){
+  for(const s of surfaces)for(let x=cell(s.minX);x<=cell(s.maxX);x++)for(let y=cell(s.minY);y<=cell(s.maxY);y++){
+   const k=key(x,y),bucket=this.cells.get(k)||[];bucket.push(s);this.cells.set(k,bucket)
+  }
+ }
+ at(p:Location,types:number[]){
+  return (this.cells.get(key(cell(p.lng),cell(p.lat)))||[]).some(s=>types.includes(s.kind)&&p.lng>=s.minX&&p.lng<=s.maxX&&p.lat>=s.minY&&p.lat<=s.maxY&&inPolygon(p,s.poly))
+ }
+}
+export class CityDetail{
+ readonly buildings:MapGeoJSONFeature[]=[]
+ readonly surfaces:DetailedSurface[]=[]
+ readonly signals:SignalSite[]
+ readonly bounds:Packed['bounds']
+ private index:SurfaceIndex
+ constructor(raw:Packed){
+  this.bounds=raw.bounds
+  const decode=(packed:number[][])=>packed.map(r=>{const ring:Ring=[];for(let i=0;i<r.length;i+=2)ring.push([raw.origin[0]+r[i]/1e6,raw.origin[1]+r[i+1]/1e6]);ring.push(ring[0]);return ring})
+  for(const [id,base,height,roof,rings] of raw.buildings){
+   const poly=decode(rings)
+   let landmark=''
+   const b=bbox(poly),x=(b.minX+b.maxX)*.5,y=(b.minY+b.maxY)*.5
+   if(id===804817)landmark='station'
+   else if(id===819362)landmark='cathedral'
+   else if(x>144.96765&&x<144.9705&&y< -37.81740&&y> -37.81840)landmark='federation'
+   else if(id===815722||id===809217)landmark='heritage'
+   this.buildings.push({type:'Feature',geometry:{type:'Polygon',coordinates:poly},properties:{render_height:height,render_min_height:base,roof_type:roof,structure_id:id,landmark,measured:true}} as unknown as MapGeoJSONFeature)
+  }
+  for(const [kind,rings] of raw.surfaces){const poly=decode(rings);this.surfaces.push({kind,poly,...bbox(poly)})}
+  this.index=new SurfaceIndex(this.surfaces)
+  this.signals=raw.signals.map(([id,lng,lat,kind,name])=>({id:String(id),position:{lng,lat},kind,name}))
+ }
+ covers(p:Location){return p.lng>=this.bounds[0]+.0001&&p.lat>=this.bounds[1]+.0001&&p.lng<=this.bounds[2]-.0001&&p.lat<=this.bounds[3]-.0001}
+ sidewalk(p:Location){return this.index.at(p,[1])||(!this.index.at(p,[0,6])&&this.index.at(p,[7]))}
+ road(p:Location){return this.index.at(p,[0,6])}
+ nearSurfaces(p:Location,radius:number){
+  const x=radius/88000,y=radius/111195
+  return this.surfaces.filter(s=>s.minX<p.lng+x&&s.maxX>p.lng-x&&s.minY<p.lat+y&&s.maxY>p.lat-y)
+ }
+ nearBuildings(p:Location,radius:number){
+  const x=radius/88000,y=radius/111195
+  return this.buildings.filter(f=>{const g=f.geometry;if(g.type!=='Polygon')return false;const b=bbox(g.coordinates);return b.minX<p.lng+x&&b.maxX>p.lng-x&&b.minY<p.lat+y&&b.maxY>p.lat-y})
+ }
+ mergeBuildings(features:MapGeoJSONFeature[],p:Location){
+  const fallback=features.filter(f=>{
+   const g=f.geometry,poly=g.type==='Polygon'?g.coordinates:g.type==='MultiPolygon'?g.coordinates[0]:[]
+   if(!poly?.[0]?.length)return true
+   const b=bbox(poly)
+   return !this.covers({lng:(b.minX+b.maxX)/2,lat:(b.minY+b.maxY)/2})
+  })
+  return [...this.nearBuildings(p,850),...fallback]
+ }
+}
+export async function loadCityDetail(){
+ try{
+  const response=await fetch(new URL('city-detail.json.gz',document.baseURI),{signal:AbortSignal.timeout(15000)})
+  if(!response.ok)throw Error('City detail '+response.status)
+  const bytes=await response.arrayBuffer(),head=new Uint8Array(bytes,0,Math.min(2,bytes.byteLength))
+  const decoded=head[0]===31&&head[1]===139?await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text():new TextDecoder().decode(bytes)
+  const raw=JSON.parse(decoded) as Packed
+  if(raw.version!==1||!raw.buildings.length||!raw.surfaces.length)throw Error('Invalid city detail')
+  return new CityDetail(raw)
+ }catch(error){console.warn('Detailed Melbourne dataset unavailable · using map geometry',error);return undefined}
+}

@@ -2,8 +2,9 @@ import * as THREE from 'three'
 import type {MapGeoJSONFeature} from 'maplibre-gl'
 import {distance,type Location} from './geo'
 import {streetSegments,type StreetSegment} from './traffic'
+import type {CityDetail} from './city-detail'
 
-export type WorldData = { buildings:MapGeoJSONFeature[];transport:MapGeoJSONFeature[];water:MapGeoJSONFeature[];parks:MapGeoJSONFeature[] }
+export type WorldData = { buildings:MapGeoJSONFeature[];transport:MapGeoJSONFeature[];water:MapGeoJSONFeature[];parks:MapGeoJSONFeature[];detail?:CityDetail }
 const metres=111195
 export const local=(origin:Location,p:Location)=>new THREE.Vector3((p.lng-origin.lng)*metres*Math.cos(origin.lat*Math.PI/180),0,-(p.lat-origin.lat)*metres)
 const noise=(n:number)=>{const x=Math.sin(n*93.973)*43758.5453;return x-Math.floor(x)}
@@ -42,6 +43,53 @@ function facadeTexture(modern:boolean){
   ctx.fillStyle='#d4e2df38';ctx.beginPath();ctx.moveTo(inset,top);ctx.lineTo(inset+22,top);ctx.lineTo(inset+w,top+h-28);ctx.lineTo(inset+w,top+h);ctx.closePath();ctx.fill()
   ctx.fillStyle='#334b55';ctx.fillRect(62,top,4,h);ctx.fillRect(inset,top+h*.55,w,3)
   ctx.fillStyle=modern?'#c0c7c8':'#d2c3ab';ctx.fillRect(0,modern?0:5,128,modern?5:6);ctx.fillRect(inset-5,top+h+3,w+10,4)
+ })
+}
+// Landmark materials are original illustrations of actual Melbourne architecture,
+// not copies of photos. Their geometry comes from the municipal footprint survey.
+function heritageTexture(kind:'station'|'cathedral'|'heritage',ground=false){
+ return texture(256,ctx=>{
+  const cathedral=kind==='cathedral',base=cathedral?'#b49e79':kind==='station'?'#cfab66':'#b8a68e',trim=cathedral?'#d5c19a':'#e9d3a5'
+  ctx.fillStyle=base;ctx.fillRect(0,0,256,256)
+  for(let y=0;y<256;y+=16){ctx.strokeStyle='#66574121';ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(256,y);ctx.stroke();for(let x=y%32?28:0;x<256;x+=56){ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x,y+16);ctx.stroke()}}
+  for(let i=0;i<4500;i++){ctx.fillStyle=noise(i+500)>.5?'#ffffff10':'#382d1d18';ctx.fillRect(noise(i+87)*256,noise(i+93)*256,1.4,1.4)}
+  const inset=cathedral?58:40,w=256-2*inset,top=ground?30:34,bottom=235
+  ctx.beginPath();ctx.moveTo(inset,bottom);ctx.lineTo(inset,top+64)
+  if(cathedral)ctx.quadraticCurveTo(inset,top+12,128,top-8),ctx.quadraticCurveTo(256-inset,top+12,256-inset,top+64)
+  else ctx.bezierCurveTo(inset,top-6,256-inset,top-6,256-inset,top+64)
+  ctx.lineTo(256-inset,bottom);ctx.closePath();ctx.fillStyle=trim;ctx.fill()
+  ctx.save();ctx.clip();ctx.fillStyle='#344c56';ctx.fillRect(inset+12,top-2,w-24,bottom-top-9)
+  const g=ctx.createLinearGradient(0,top,0,bottom);g.addColorStop(0,cathedral?'#5b5045':'#8aafb7');g.addColorStop(.55,'#526c74');g.addColorStop(1,'#263d44');ctx.fillStyle=g;ctx.fillRect(inset+17,top+16,w-34,bottom-top-25)
+  ctx.strokeStyle=cathedral?'#887957':'#ddcc9d';ctx.lineWidth=6;for(const x of [92,128,164]){ctx.beginPath();ctx.moveTo(x,top);ctx.lineTo(x,bottom);ctx.stroke()}ctx.fillStyle=trim;ctx.fillRect(inset+6,top+103,w-12,7);ctx.restore()
+  ctx.fillStyle=trim;ctx.fillRect(0,0,256,13);ctx.fillRect(0,244,256,12);ctx.fillRect(inset-8,bottom,w+16,7)
+  if(!cathedral){ctx.fillRect(10,13,13,231);ctx.fillRect(233,13,13,231);ctx.fillStyle='#917650';ctx.fillRect(0,19,256,3)}
+ })
+}
+function stationEntranceTexture(){
+ return texture(512,ctx=>{
+  ctx.fillStyle='#d6b777';ctx.fillRect(0,0,512,512)
+  ctx.strokeStyle='#efdfb4';ctx.lineWidth=18;ctx.strokeRect(14,14,484,484)
+  ctx.fillStyle='#4a514a';ctx.fillRect(28,36,456,98)
+  ctx.font='bold 34px Georgia';ctx.textAlign='center';ctx.fillStyle='#ffedc6';ctx.fillText('FLINDERS STREET',256,77);ctx.font='bold 30px Georgia';ctx.fillText('STATION',256,112)
+  ctx.fillStyle='#5a5140';ctx.beginPath();ctx.moveTo(35,497);ctx.lineTo(35,275);ctx.quadraticCurveTo(35,155,256,155);ctx.quadraticCurveTo(477,155,477,275);ctx.lineTo(477,497);ctx.fill()
+  ctx.fillStyle='#3a4646';ctx.fillRect(50,342,412,155)
+  for(let i=0;i<7;i++){const x=65+i*64,y=295-Math.sin(i/6*Math.PI)*28
+   ctx.beginPath();ctx.arc(x,y,29,0,Math.PI*2);ctx.fillStyle='#554b3c';ctx.fill();ctx.beginPath();ctx.arc(x,y,24,0,Math.PI*2);ctx.fillStyle='#f5e9cc';ctx.fill()
+   ctx.strokeStyle='#382e22';ctx.lineWidth=2.4;for(let j=0;j<12;j++){const a=j*Math.PI/6;ctx.beginPath();ctx.moveTo(x+Math.sin(a)*19,y+Math.cos(a)*19);ctx.lineTo(x+Math.sin(a)*22,y+Math.cos(a)*22);ctx.stroke()}
+   ctx.lineWidth=3.1;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+Math.sin(i*1.4)*14,y-Math.cos(i*1.4)*14);ctx.moveTo(x,y);ctx.lineTo(x+Math.sin(i*.8+2)*19,y-Math.cos(i*.8+2)*19);ctx.stroke()
+  }
+  ctx.fillStyle='#8b806c';for(let x=60;x<470;x+=102)ctx.fillRect(x,350,5,150)
+ })
+}
+function fedTexture(){
+ return texture(256,ctx=>{
+  const colors=['#bdab8f','#e1d2b8','#797b77','#9aa1a1','#546b7a','#bda48b','#5b6262','#c3c7c5']
+  const n=4,w=64
+  for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+   ctx.fillStyle=colors[Math.floor(noise(x+y*7+55)*colors.length)];ctx.beginPath();ctx.moveTo(x*w,y*w);ctx.lineTo((x+1)*w,y*w);ctx.lineTo(x*w+w*.28,(y+1)*w);ctx.closePath();ctx.fill();ctx.strokeStyle='#494d4b';ctx.lineWidth=.8;ctx.stroke()
+   ctx.fillStyle=colors[Math.floor(noise(x+y*7+90)*colors.length)];ctx.beginPath();ctx.moveTo((x+1)*w,y*w);ctx.lineTo((x+1)*w,(y+1)*w);ctx.lineTo(x*w+w*.28,(y+1)*w);ctx.closePath();ctx.fill();ctx.stroke()
+   ctx.fillStyle=colors[Math.floor(noise(x+y*7+120)*colors.length)];ctx.beginPath();ctx.moveTo(x*w,y*w);ctx.lineTo(x*w+w*.28,(y+1)*w);ctx.lineTo(x*w,(y+1)*w);ctx.closePath();ctx.fill();ctx.stroke()
+  }
  })
 }
 function paving(){
@@ -119,8 +167,8 @@ export class DriveWorld{
  constructor(){
   const flat=(color:number,map?:THREE.Texture)=>new THREE.MeshStandardMaterial({color,roughness:.93,vertexColors:true,side:THREE.DoubleSide,...(map?{map}:{})})
   this.materials={
-   old:flat(0xffffff,facadeTexture(false)),modern:flat(0xffffff,facadeTexture(true)),roof:flat(0xffffff,stipple('#b4b1a8',183)),
-   sidewalk:flat(0xffffff,paving()),storey:flat(0xffffff,groundFloor()),curb:flat(0xc1bfb8),road:flat(0xffffff,stipple('#55595c',67)),path:flat(0xffffff,stipple('#a8a398',81)),
+   old:flat(0xffffff,facadeTexture(false)),modern:flat(0xffffff,facadeTexture(true)),station:flat(0xffffff,heritageTexture('station')),stationGround:flat(0xffffff,heritageTexture('station',true)),stationEntrance:flat(0xffffff,stationEntranceTexture()),cathedral:flat(0xffffff,heritageTexture('cathedral')),heritage:flat(0xffffff,heritageTexture('heritage')),federation:flat(0xffffff,fedTexture()),copper:flat(0x507e72),slate:flat(0x5a666c),sandstone:flat(0xc2ae8d),roof:flat(0xffffff,stipple('#b4b1a8',183)),
+   sidewalk:flat(0xffffff,paving()),bluestone:flat(0xffffff,stipple('#858888',73)),median:flat(0xffffff,stipple('#9b9d90',45)),storey:flat(0xffffff,groundFloor()),curb:flat(0xc1bfb8),road:flat(0xffffff,stipple('#55595c',67)),path:flat(0xffffff,stipple('#a8a398',81)),
    paint:flat(0xe7e5da),rail:flat(0x414c53),wire:flat(0x4b5658),grass:flat(0xffffff,stipple('#77926a',123)),water:new THREE.MeshStandardMaterial({color:0x598899,roughness:.28,metalness:.18,side:THREE.DoubleSide}),
    shadow:new THREE.MeshBasicMaterial({color:0x243946,transparent:true,opacity:.085,depthWrite:false,side:THREE.DoubleSide})
   }
@@ -139,24 +187,53 @@ export class DriveWorld{
   const seen=new Set<string>()
   for(const f of data.buildings){
    if(f.properties?.hide_3d===true)continue
-   const h=Math.max(3,Math.min(350,Number(f.properties?.render_height)||8)),base=Math.max(0,Math.min(h-1,Number(f.properties?.render_min_height)||0))
+   const measured=!!f.properties?.measured,h=Math.max(measured?.35:3,Math.min(350,Number(f.properties?.render_height)||8)),base=Math.max(0,Math.min(h-.1,Number(f.properties?.render_min_height)||0)),landmark=String(f.properties?.landmark||'')
    for(const poly of polygons(f)){
     const rings=poly.map(r=>converted(r,position)).filter(r=>r.length>=3)
     if(!rings.length||!polyNear(rings[0],radius))continue
     const key=poly[0].map(c=>c.map(x=>x.toFixed(6)).join(',')).sort().join('|')+':'+h
     if(seen.has(key))continue;seen.add(key)
     const seed=Number(poly[0][0][0])*1094+Number(poly[0][0][1])*831
-    const modern=h>26||noise(seed)>.75,wall=batches[modern?'modern':'old']
+    const modern=h>30||noise(seed)>.82,wall=batches[landmark&&batches[landmark]?landmark:modern?'modern':'old']
     const shade=noise(seed+2),color=new THREE.Color(modern?0xdde6e8:shade>.5?0xe5dcd0:0xd4cbc2).multiplyScalar(.87+shade*.18)
     const roofColor=new THREE.Color(modern?0xb8bbbf:0xa79b8d)
-    polygonSurface(batches.roof,rings,h,roofColor,8)
+    let top=h
+    const outer=rings[0],center=outer.reduce((sum,v)=>sum.add(v),new THREE.Vector2()).multiplyScalar(1/outer.length)
+    const extent=outer.reduce((v,q)=>Math.max(v,q.distanceTo(center)),0)
+    const stationDome=landmark==='station'&&base>19&&h>35&&extent<14
+    const cathedralSpire=landmark==='cathedral'&&base>25&&extent<14&&(h>65||center.y>local(position,{lng:144.9677,lat:-37.8169}).z)
+    const stationRoof=landmark==='station'&&base>19&&h-base>3&&extent<17
+    if(stationDome){
+     // The Edwardian entrance dome is a curved copper surface above its measured drum.
+     top=base+Math.min(3,(h-base)*.23)
+     const r=extent*.88,capHeight=h-top
+     for(let row=0;row<12;row++)for(let col=0;col<32;col++){
+      const v=(i:number,j:number)=>{const t=i/12,a=j/32*Math.PI*2,rr=r*Math.cos(t*Math.PI*.5);return new THREE.Vector3(center.x+Math.cos(a)*rr,top+capHeight*Math.sin(t*Math.PI*.5),center.y+Math.sin(a)*rr)}
+      quad(batches.copper,v(row,col),v(row,col+1),v(row+1,col+1),v(row+1,col),new THREE.Color(col%4===0?0xc8d2bb:0xffffff))
+     }
+    }else if(cathedralSpire||stationRoof){
+     top=base+Math.min(cathedralSpire?4:1.6,(h-base)*.26)
+     for(let i=0;i<outer.length;i++){
+      const a=outer[i],b=outer[(i+1)%outer.length],peak=new THREE.Vector3(center.x,h,center.y)
+      for(const v of [new THREE.Vector3(a.x,top,a.y),new THREE.Vector3(b.x,top,b.y),peak])vertex(batches[cathedralSpire?'sandstone':'slate'],v,0,0,white)
+     }
+    }else polygonSurface(batches[landmark==='station'?'slate':landmark==='cathedral'?'sandstone':'roof'],rings,h,roofColor,8)
     for(const ring of rings){
      for(let i=0;i<ring.length;i++){
       const a=ring[i],c=ring[(i+1)%ring.length],len=a.distanceTo(c);if(len<.1)continue
       const v=(p:THREE.Vector2,y:number)=>new THREE.Vector3(p.x,y,p.y)
-      const first=base<.5&&h>5?3.3:base
-      if(first>base)quad(batches.storey,v(a,base),v(c,base),v(c,first),v(a,first),color,Math.max(1,Math.round(len/3.8)),1)
-      quad(wall,v(a,first),v(c,first),v(c,h),v(a,h),color,Math.max(1,Math.round(len/(modern?2.6:3.05))),Math.max(1,Math.round((h-first)/3.35)))
+      const first=base<.5&&top>5?3.3:base
+      if(first>base)quad(batches[landmark==='station'?'stationGround':landmark==='cathedral'?'cathedral':landmark==='federation'?'federation':'storey'],v(a,base),v(c,base),v(c,first),v(a,first),color,Math.max(1,Math.round(len/3.8)),1)
+      if(top>first+.02)quad(wall,v(a,first),v(c,first),v(c,top),v(a,top),landmark?white:color,Math.max(1,Math.round(len/(landmark==='station'?4.2:landmark==='cathedral'?5:modern?2.6:3.05))),Math.max(1,Math.round((top-first)/(landmark==='cathedral'?8:landmark==='station'?4.6:3.35))))
+      if(landmark==='station'&&base>5.8&&base<7&&h>10.5&&h<12&&len>8&&len<14){
+       const entry=local(position,{lng:144.967142,lat:-37.817830}),mid=a.clone().add(c).multiplyScalar(.5)
+       if(Math.hypot(mid.x-entry.x,mid.y-entry.z)<10){
+        const outward=mid.clone().sub(new THREE.Vector2(entry.x,entry.z)).normalize(),normal=new THREE.Vector2(-(c.y-a.y),c.x-a.x)
+        const a0=a.clone().lerp(c,.06).addScaledVector(outward,.065),b0=c.clone().lerp(a,.06).addScaledVector(outward,.065)
+        const left=normal.dot(outward)>0?a0:b0,right=normal.dot(outward)>0?b0:a0
+        quad(batches.stationEntrance,v(left,base+.15),v(right,base+.15),v(right,top-.15),v(left,top-.15))
+       }
+      }
       // Low-frequency baked grounding shadow, not a real-time shadow-map pass.
       if(base<1&&Math.hypot(a.x,a.y)<240&&h<130){
        const shift=Math.min(52,h*.58),dx=shift*.78,dz=shift*.63
@@ -175,19 +252,28 @@ export class DriveWorld{
    }
   }
   surfaces(data.parks,batches.grass,-.18);surfaces(data.water,batches.water,-.13)
+  if(data.detail)for(const s of data.detail.nearSurfaces(position,radius)){
+   if(s.kind===7)continue
+   const rings=s.poly.map(r=>converted(r,position)).filter(r=>r.length>=3)
+   if(!rings.length)continue
+   const key=['road','sidewalk','curb','bluestone','median','grass','road'][s.kind]
+   const y=[-.092,-.035,-.020,-.040,-.026,-.043,-.088][s.kind]
+   polygonSurface(batches[key],rings,y,white,s.kind===1?3:4)
+  }
   const roads=streetSegments(data.transport,position,radius+100)
   const joins=new Set<string>()
   for(const r of roads){
    const a=local(position,r.a),c=local(position,r.b)
    if(!segmentNear(a,c,radius))continue
    const len=a.distanceTo(c),dir=c.clone().sub(a).normalize()
-   if(r.kind==='path'){strip(batches.path,a,c,r.width+1.4,-.154,0,4);continue}
+   if(r.kind==='path'){if(!data.detail?.sidewalk({lng:(r.a.lng+r.b.lng)/2,lat:(r.a.lat+r.b.lat)/2}))strip(batches.path,a,c,r.width+1.4,-.154,0,4);continue}
    if(r.kind==='rail'){
-    for(const side of [-.66,.66])strip(batches.rail,a,c,.115,-.055,side,5)
+    for(const side of [-.66,.66])strip(batches.rail,a,c,.115,-.008,side,5)
     strip(batches.wire,a,c,.065,5.4,0,5)
     continue
    }
-   strip(batches.sidewalk,a,c,r.width+4.6,-.15,0,4)
+   const surveyed=!!data.detail?.road({lng:(r.a.lng+r.b.lng)/2,lat:(r.a.lat+r.b.lat)/2})
+   if(!surveyed){strip(batches.sidewalk,a,c,r.width+4.6,-.15,0,4)
    strip(batches.road,a,c,r.width,-.095,0,3)
    for(const pt of [a,c]){
     const id=pt.x.toFixed(0)+','+pt.z.toFixed(0)+','+r.width
@@ -198,10 +284,11 @@ export class DriveWorld{
    if(len>12){const start=a.clone().addScaledVector(dir,Math.min(6,len*.22)),end=c.clone().addScaledVector(dir,-Math.min(6,len*.22))
     for(const side of [-1,1])strip(batches.curb,start,end,.18,-.078,side*(r.width/2+.14),4)
    }
+   }
    // Representative road paint, physically scaled. Leave junction approach gaps.
    if(r.width>=8&&len>13){for(let d=4;d<len-4;d+=8){
     const start=a.clone().addScaledVector(dir,d),end=a.clone().addScaledVector(dir,Math.min(d+3.2,len-4))
-    strip(batches.paint,start,end,.115,-.07)
+    strip(batches.paint,start,end,.115,-.012)
    }}
   }
   // Build new static buffers first; swap atomically to avoid blank frames.

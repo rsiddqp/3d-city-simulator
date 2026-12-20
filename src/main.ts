@@ -12,6 +12,7 @@ import { loadRoadProfile,nearestRoadReading,carDensity } from './road-profile'
 import { streetSegments,type StreetSegment } from './traffic'
 import { canDriveAt,isRoad,parkNear,stepDrive,exitPosition,type VehicleState } from './driving'
 import type {WorldData} from './drive-world'
+import {loadCityDetail,type CityDetail} from './city-detail'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 let map: maplibregl.Map
@@ -35,8 +36,12 @@ let wikiAt: Location | undefined, lastWiki = 0, loadingWiki = false, activeWiki:
 let lastHud = 0, lastBuildings = 0, buildings: MapGeoJSONFeature[] = []
 let worldData:WorldData={buildings:[],transport:[],water:[],parks:[]}
 let rendererFailed=false
+let cityDetail:CityDetail|undefined
 let dataCenter:Location|undefined,lastGeoQuery=0,lastDriveMap=0,lastVehicleHud=0,driveGeoAt:Location|undefined,driveDataDirty=true
-let footprints:{poly:number[][][];minX:number;maxX:number;minY:number;maxY:number}[]=[]
+type Footprint={poly:number[][][];minX:number;maxX:number;minY:number;maxY:number}
+let footprints:Footprint[]=[]
+let footprintCells=new Map<string,Footprint[]>()
+const cell=(n:number)=>Math.floor(n*1000)
 let lastFrame = performance.now(), toastTimer: number | undefined
 const pressed = new Set<string>()
 const seen = new Set<string>()
@@ -87,7 +92,7 @@ const follow = () => {
 }
 function blockAt(p: Location) {
   if (!inBounds(p)) return true
-  return footprints.some(f=>p.lng>=f.minX&&p.lng<=f.maxX&&p.lat>=f.minY&&p.lat<=f.maxY&&inPolygon(p,f.poly))
+  return (footprintCells.get(cell(p.lng)+":"+cell(p.lat))||[]).some(f=>p.lng>=f.minX&&p.lng<=f.maxX&&p.lat>=f.minY&&p.lat<=f.maxY&&inPolygon(p,f.poly))
 }
 function loadBuildings() {
   if(!ready || !map.getSource('openmaptiles'))return
@@ -99,15 +104,17 @@ function loadBuildings() {
   try {
     const nextBuildings=map.querySourceFeatures('openmaptiles',{sourceLayer:'building'}).filter(f=>f.properties?.hide_3d!==true)
     if(!nextBuildings.length&&buildings.length)return
-    buildings=nextBuildings
-    footprints=[]
+    buildings=cityDetail?cityDetail.mergeBuildings(nextBuildings,position):nextBuildings
+    footprints=[];footprintCells.clear()
     for(const f of buildings){
       if(Number(f.properties?.render_min_height)>2.5)continue
       const g=f.geometry,polys=g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[]
       for(const poly of polys){
         if(!poly[0]?.length)continue
         const xs=poly[0].map(c=>c[0]),ys=poly[0].map(c=>c[1])
-        footprints.push({poly,minX:Math.min(...xs),maxX:Math.max(...xs),minY:Math.min(...ys),maxY:Math.max(...ys)})
+        const fp={poly,minX:Math.min(...xs),maxX:Math.max(...xs),minY:Math.min(...ys),maxY:Math.max(...ys)}
+        footprints.push(fp)
+        for(let x=cell(fp.minX);x<=cell(fp.maxX);x++)for(let y=cell(fp.minY);y<=cell(fp.maxY);y++){const k=x+':'+y,arr=footprintCells.get(k)||[];arr.push(fp);footprintCells.set(k,arr)}
       }
     }
   } catch {}
@@ -116,19 +123,20 @@ function loadBuildings() {
     try{
       const pois=map.querySourceFeatures('openmaptiles',{sourceLayer:'poi'})
       avatar.setFurniture(pois);avatar.setFacades(buildings);mappedPlaces=osmPlaces(pois)
-      allPlaces=mergePlaces(mappedPlaces,businessPlaces.filter(p=>distance(p.location,position)<1100));avatar.setStorefronts(allPlaces,buildings)
+      allPlaces=mergePlaces(mappedPlaces,businessPlaces.filter(p=>distance(p.location,position)<1100));avatar.setStorefronts(allPlaces,cityDetail?cityDetail.nearBuildings(position,140):buildings)
       const transport=map.querySourceFeatures('openmaptiles',{sourceLayer:'transportation'})
       if(transport.length){
         roads=streetSegments(transport,position,420)
         if(!car&&!driving)car=parkNear(position,roads,blockAt,cameraHeading)
-        avatar.setTraffic(transport,blockAt)
-        worldData={buildings,transport,water:map.querySourceFeatures('openmaptiles',{sourceLayer:'water'}),parks:[...map.querySourceFeatures('openmaptiles',{sourceLayer:'park'}),...map.querySourceFeatures('openmaptiles',{sourceLayer:'landcover'}).filter(f=>['grass','wood'].includes(String(f.properties?.class)))]}
+        avatar.setVehicle(car,driving,0,false)
+        avatar.setTraffic(transport,blockAt,cityDetail,cameraHeading)
+        worldData={buildings,transport,detail:cityDetail,water:map.querySourceFeatures('openmaptiles',{sourceLayer:'water'}),parks:[...map.querySourceFeatures('openmaptiles',{sourceLayer:'park'}),...map.querySourceFeatures('openmaptiles',{sourceLayer:'landcover'}).filter(f=>['grass','wood'].includes(String(f.properties?.class)))]}
         avatar.refreshDriving(worldData)
         if(!overview&&!avatar.nativeDriving&&!rendererFailed)startDriveView()
       }
       avatar.setCarDensity(carDensity(nearestRoadReading(roadProfile,position)))
       if(!guideCollapsed)renderPlaces(true);updatePlaceMap()
-    }catch{}
+    }catch(error){console.warn("Street data refresh failed",error)}
   }
 }
 function trackPlace(place:Landmark){
@@ -423,7 +431,7 @@ function frame(now: number) {
       const error=(car.heading-cameraHeading+540)%360-180
       cameraHeading=(cameraHeading+error*Math.min(1,dt*7)+360)%360
       moved=distance(prior,position)>.0001
-      avatar.update(position,playerHeading,false,false,dt);avatar.setVehicle(car,true,dt,braking)
+      avatar.update(position,playerHeading,false,false,dt,cameraHeading);avatar.setVehicle(car,true,dt,braking)
       if(moved||Math.abs(error)>.05)follow()
       if(avatar.nativeDriving)avatar.drawDriving(car.heading,car.speed,wideView,dt,blockAt,rawDt,true)
       if(now-lastVehicleHud>100){lastVehicleHud=now;updateVehicleHud()}
@@ -442,7 +450,7 @@ function frame(now: number) {
         if(allowed && distance(position,allowed)>0.0001){walked+=distance(position,allowed);position=allowed;moved=true}
       }
     }
-    avatar.update(position,playerHeading,moved,running,dt);avatar.setVehicle(car,false,dt,false)
+    avatar.update(position,playerHeading,moved,running,dt,cameraHeading);avatar.setVehicle(car,false,dt,false)
     if(turn||moved)follow()
     if(avatar.nativeDriving)avatar.drawDriving(cameraHeading,0,wideView,dt,blockAt,rawDt,false)
     }
@@ -533,6 +541,7 @@ function installControls() {
 }
 async function initialize() {
   installControls()
+  const detail=loadCityDetail()
   let style:string|maplibregl.StyleSpecification='https://tiles.openfreemap.org/styles/liberty'
   try{
     const res=await fetch(style,{signal:AbortSignal.timeout(10000)})
@@ -543,6 +552,8 @@ async function initialize() {
       style=data
     }
   }catch{}
+  cityDetail=await detail
+  document.getElementById("app")!.dataset.cityDetail=cityDetail?"measured":"osm-fallback"
   try {
     map=new maplibregl.Map({
       container:'map',style,
@@ -574,7 +585,7 @@ async function initialize() {
     avatar=new AvatarLayer(position);map.addLayer(avatar);avatar.update(position,playerHeading,false,false,0)
     navigation=new NavigationMap(map,$<HTMLCanvasElement>('mini-map'))
     ready=true;status('City ready','ready');$('camera-btn').innerHTML='◉ <span>Wide</span>';setTab('places',false)
-    void loadBusinessSnapshot().then(data=>{businessPlaces=data;allPlaces=mergePlaces(mappedPlaces,data.filter(p=>distance(p.location,position)<1100));avatar.setStorefronts(allPlaces,buildings);renderPlaces(true);updateWorldSigns();updatePlaceMap()})
+    void loadBusinessSnapshot().then(data=>{businessPlaces=data;allPlaces=mergePlaces(mappedPlaces,data.filter(p=>distance(p.location,position)<1100));avatar.setStorefronts(allPlaces,cityDetail?cityDetail.nearBuildings(position,140):buildings);renderPlaces(true);updateWorldSigns();updatePlaceMap()})
     void refreshFootfall(true)
     void loadRoadProfile().then(data=>{roadProfile=data;avatar.setCarDensity(carDensity(nearestRoadReading(data,position)));renderActivity()})
     loadBuildings();follow();updateWikiMarkers();updateHud();void refreshWiki(true)

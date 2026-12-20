@@ -11,7 +11,7 @@
 <body>
   <main id="app">
     <div id="map" aria-label="Interactive 3D map of Melbourne"></div>
-    <div id="drive-viewport" hidden aria-label="Perspective driving view"><div class="drive-attribution"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> · <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://data.melbourne.vic.gov.au/" target="_blank" rel="noopener">City of Melbourne (CC BY)</a></div></div>
+    <div id="drive-viewport" hidden aria-label="Perspective driving view"><div class="drive-attribution"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> · <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://data.melbourne.vic.gov.au/" target="_blank" rel="noopener">City of Melbourne (CC BY)</a> · <a href="https://opendata.transport.vic.gov.au/dataset/victorian-traffic-signals" target="_blank" rel="noopener">Transport Victoria (CC BY)</a></div></div>
     <div id="world-signs" aria-label="Nearby place markers"></div>
     <header class="topbar">
       <div class="brand"><span class="brand-mark" aria-hidden="true">↗</span><div><h1>unwalked<span>.</span></h1><p>Melbourne, Australia</p></div></div>
@@ -28,7 +28,7 @@
       <div class="eyebrow">MELBOURNE / EXPLORING</div>
       <h2 id="location-name">Federation Square</h2>
       <div id="street-context" class="street-context">Finding nearby streets…</div>
-      <div class="coordinates" id="coordinates">37.81736° S · 144.96805° E</div>
+      <div class="coordinates" id="coordinates">37.81754° S · 144.96769° E</div>
       <div class="route-stats"><span><strong id="distance">0 m</strong> <span id="distance-label">walked</span></span><span><strong id="discovered">0</strong> discovered</span></div>
       <div class="city-time"><span id="local-time">Melbourne time</span><small id="city-speed">On foot</small></div>
     </section>
@@ -83,7 +83,7 @@
         <div class="eyebrow">UNWALKED / MELBOURNE</div><h2>Explore at your own pace.</h2>
         <p>Walk or drive through a real map of Melbourne. Discover historical places and stories as you approach them.</p>
         <ul><li>WASD or arrow keys — walk</li><li>Q/E or drag the city — orbit camera</li><li>Shift — run</li><li>G or Car button — find or enter your nearby car; stop before exiting.</li><li>While driving: W/S accelerate, brake and reverse; A/D steer; Space or Shift brakes; R repairs when stationary. Traffic signals and collisions are simulated.</li><li>M — aerial map, click to relocate</li><li>C — switch close and wider walking camera</li><li>Places — find shops, restaurants, attractions and services. Select a marker or Track a place to follow its direction.</li><li>Activity — measured pedestrian counts and animated, simulated pedestrians and traffic.</li><li>F — interact with the nearest visible place.</li><li>On mobile — hold the direction buttons</li></ul>
-        <p class="muted">This is a stylised 3D simulation. Traffic drives on the left and follows simulated intersection signals; pedestrian collisions are non-graphic. Street textures, markings, lamps and façades are illustrative, not surveyed. Shop data, sensor counts and Wikipedia come from public sources. Individual people, cars and trams are simulated; hours and trading status are not verified.</p>
+        <p class="muted">This is a stylised 3D simulation. Traffic drives on the left and follows simulated intersection signals; pedestrian collisions are non-graphic. Street textures, markings, lamps and façades are illustrative, not surveyed. Shop data, sensor counts and Wikipedia come from public sources. CBD geometry uses the City of Melbourne 2023 building and road-surface inventories; signal locations use Transport Victoria data. Individual people, cars and trams are simulated; hours and trading status are not verified.</p>
         <button class="primary">Start exploring</button>
       </form>
     </dialog>
