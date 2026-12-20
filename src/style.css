@@ -119,3 +119,8 @@
 .live-weather{border-bottom:1px solid #ffffff11}
 .live-weather strong{font-size:15px}
 @media(max-width:650px){.location{max-height:none}.live-city-btn{margin-top:4px;padding-top:4px}.live-city-btn span{font-size:10px}.live-city-btn small{font-size:8px}.native-driving .location{max-height:none}}
+/* Reserve the lower-right speed HUD rather than placing the guide underneath it. */
+#app.driving .wiki-panel:not(.collapsed){max-height:calc(100% - 294px)}
+@media(max-width:650px){
+ #app.driving .wiki-panel:not(.collapsed){max-height:clamp(110px,calc(100% - 480px),45vh)}
+}
