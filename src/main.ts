@@ -16,6 +16,8 @@ import {loadCityDetail,type CityDetail} from './city-detail'
 import {eventDates,eventPlaces,loadEvents,EVENTS_SOURCE,type EventSnapshot} from './events'
 import {choosePins,discoveryCandidates,type Pin,type Rect} from './discovery'
 import {stepSkate,type SkateState} from './skating'
+import {fetchLiveRoad,roadActivity,fetchWeather,cityEnvironment,freshness,ageLabel,weatherLabel,googleTrafficUrl,MINUTE,type LiveRoad,type Weather} from './live-city'
+import {melbourneDay} from './events'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 let map: maplibregl.Map
@@ -30,6 +32,68 @@ let allPlaces:Place[]=[],mappedPlaces:Place[]=[],businessPlaces:Place[]=[]
 let selectedPlace:Place|undefined,activeTab:'places'|'wiki'|'activity'='places',guideCollapsed=true
 let footfall:Footfall={readings:[],source:'unavailable'},footAt:Location|undefined,footFetched=0,fetchingFoot=false
 let roadProfile:Awaited<ReturnType<typeof loadRoadProfile>>
+let liveRoad:LiveRoad|undefined,weather:Weather|undefined
+let roadFetched=0,weatherFetched=0,fetchingRoad=false,fetchingWeather=false,fetchingEvents=false,lastEnvironment=0
+let environment=cityEnvironment()
+const melbourneClock=new Intl.DateTimeFormat('en-AU',{timeZone:'Australia/Melbourne',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+const melbourneStamp=new Intl.DateTimeFormat('en-AU',{timeZone:'Australia/Melbourne',dateStyle:'medium',timeStyle:'short'})
+function updateActivityDensity(now=new Date()){
+ if(!avatar)return
+ const road=roadActivity(liveRoad,position,now.getTime())
+ const floor=carDensity(nearestRoadReading(roadProfile,position),now)
+ const target=road.mean===undefined?floor:Math.max(3,Math.min(38,Math.round(4+Math.sqrt(road.mean)*1.18)))
+ // Use actual nearby observations without multiplying by a guessed rush-hour
+ // factor; time/weekend/event adjustments are exclusively fallback estimates.
+ const foot=nearestReading(footfall,position,now.getTime())
+ let crowd=crowdDensity(footfall,position,now)
+ if(!foot||foot.status!=='recent'){
+  const today=melbourneDay(now),upcoming=eventListings.filter(p=>p.event&&p.event.start<=today&&p.event.end>=today&&distance(p.location,position)<220).length
+  crowd=Math.max(4,Math.round(crowd*(1-environment.rain*.28))+Math.min(6,upcoming*2))
+ }
+ avatar.setCarDensity(target);avatar.setCrowdDensity(crowd)
+ avatar.setActivitySamples(road.near.filter(r=>r.status==='recent').map(r=>({position:r.location,count:r.count})),footfall.readings.filter(r=>freshness(r.latest,now.getTime(),45)==='recent'&&distance(r.location,position)<650).map(r=>({position:r.location,count:r.count})))
+ const hour=Number(melbourneClock.format(now).split(':')[0])
+ avatar.setTramDensity(hour>=5&&hour<24?5:2)
+ $('app').dataset.roadTarget=String(target);$('app').dataset.crowdTarget=String(crowd)
+}
+async function refreshRoad(force=false){
+ if(fetchingRoad||(!force&&Date.now()-roadFetched<7*MINUTE))return
+ fetchingRoad=true;roadFetched=Date.now()
+ try{const reading=await fetchLiveRoad();if(reading?.readings.length)liveRoad=reading;updateActivityDensity();renderActivity()}finally{fetchingRoad=false}
+}
+async function refreshWeather(force=false){
+ if(fetchingWeather||(!force&&Date.now()-weatherFetched<5*MINUTE))return
+ fetchingWeather=true;weatherFetched=Date.now()
+ try{const update=await fetchWeather();if(update)weather=update;updateEnvironment(true);renderActivity()}finally{fetchingWeather=false}
+}
+function updateEnvironment(force=false){
+ if(!ready||!avatar)return
+ const now=new Date()
+ if(!force&&now.getTime()-lastEnvironment<15000)return
+ lastEnvironment=now.getTime();environment=cityEnvironment(now,weather);avatar.setEnvironment(environment)
+ // Map fallback uses the same solar state; aerial mode remains readable.
+ if(!avatar.nativeDriving&&!overview&&map.isStyleLoaded()){
+  const d=environment.daylight
+  map.setLight({anchor:'map',color:d>.6?'#fff7e8':'#acc1ec',intensity:.18+d*.40,position:[1.5,environment.azimuth,90-Math.max(4,environment.altitude)]})
+  map.setSky({'sky-color':d>.55?'#92bedc':'#121d36','horizon-color':d>.55?'#d5e6ed':'#29374e','fog-color':d>.55?'#d4e0e4':'#29374e','sky-horizon-blend':.72,'horizon-fog-blend':.48,'fog-ground-blend':.08,'atmosphere-blend':.5})
+ }
+ $('app').dataset.dayPhase=environment.phase;$('app').dataset.weather=environment.weatherLabel
+ updateActivityDensity()
+}
+function refreshFeeds(force=false){
+ if(!ready)return
+ void refreshRoad(force);void refreshWeather(force);void refreshFootfall(force);void refreshEvents(force)
+}
+function updateLiveStatus(){
+ const now=Date.now(),foot=nearestReading(footfall,position,now),road=roadActivity(liveRoad,position,now).nearest,wx=freshness(weather?.observed,now,60)
+ const footStatus=foot?.status||'unavailable',roadStatus=road?.status||'unavailable'
+ $('local-time').textContent=melbourneClock.format(new Date(now))+' · '+environment.phase
+ $('weather-now').textContent=weather&&wx==='recent'?Math.round(weather.temperature)+'°C · '+weatherLabel(weather.code):weather?'Weather delayed':'Weather unavailable'
+ const bits=[roadStatus==='recent'?'Road recent':roadStatus==='delayed'?'Road delayed':'Road est.',footStatus==='recent'?'Foot recent':footStatus==='delayed'?'Foot delayed':'Foot est.']
+ $('live-feed-summary').textContent=bits.join(' · ')
+ $('live-feed-summary').dataset.state=roadStatus==='recent'&&footStatus==='recent'?'recent':'mixed'
+ $('app').dataset.roadFeed=roadStatus;$('app').dataset.footFeed=footStatus;$('app').dataset.weatherFeed=wx
+}
 let placeSignature='',lastSignUpdate=0,visibleSigns:Place[]=[]
 let events:EventSnapshot|undefined,eventListings:Place[]=[],lastEventFetch=0
 let pinCandidates:ReturnType<typeof discoveryCandidates>=[],lastCandidateUpdate=0
@@ -44,10 +108,10 @@ function refreshPlaces(){
   lastCandidateUpdate=0
 }
 async function refreshEvents(force=false){
- if(!force&&Date.now()-lastEventFetch<15*60000)return
- lastEventFetch=Date.now()
- const updated=await loadEvents()
- if(updated)events=updated
+ if(fetchingEvents||(!force&&Date.now()-lastEventFetch<5*MINUTE))return
+ fetchingEvents=true;lastEventFetch=Date.now()
+ const updated=await loadEvents();fetchingEvents=false
+ if(updated&&(!events||Date.parse(updated.retrieved)>=Date.parse(events.retrieved)))events=updated
  eventListings=events?eventPlaces(events):[]
  refreshPlaces()
  const status=$('events-status')
@@ -55,7 +119,7 @@ async function refreshEvents(force=false){
  if(events){
    const stamp=new Date(events.retrieved)
    status.append('Events indexed '+new Intl.DateTimeFormat('en-AU',{timeZone:'Australia/Melbourne',dateStyle:'medium',timeStyle:'short'}).format(stamp)+' · ')
-   if(Date.now()-stamp.getTime()>24*3600000)status.append('may be outdated · ')
+   if(Date.now()-stamp.getTime()>2*3600000)status.append('delayed index · ')
  }else status.append('Event feed unavailable · ')
  const link=document.createElement('a');link.href=EVENTS_SOURCE;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Official listings ↗';status.append(link)
  renderPlaces(true);updatePlaceMap()
@@ -176,7 +240,7 @@ function loadBuildings() {
         avatar.refreshDriving(worldData)
         if(!overview&&!avatar.nativeDriving&&!rendererFailed)startDriveView()
       }
-      avatar.setCarDensity(carDensity(nearestRoadReading(roadProfile,position)))
+      updateActivityDensity()
       if(!guideCollapsed)renderPlaces(true);updatePlaceMap()
     }catch(error){console.warn("Street data refresh failed",error)}
   }
@@ -292,28 +356,48 @@ function updateWorldSigns(now=performance.now()){
   $('app').dataset.visiblePointers=String(chosen.length)
 }
 function renderActivity(){
-  const reading=nearestReading(footfall,position),count=avatar?.trafficCounts(),road=nearestRoadReading(roadProfile,position)
-  $('road-reading').textContent=road?road.perHour.toLocaleString('en-AU')+' recorded cars/h (7-day mean) · '+road.name:'No nearby historical count line'
-  $('road-date').textContent=road?road.start+' to '+road.end+' (end exclusive) · historical, not live':'Traffic density is simulated'
+  const now=Date.now(),reading=nearestReading(footfall,position,now),count=avatar?.trafficCounts(),road=roadActivity(liveRoad,position,now),historical=nearestRoadReading(roadProfile,position),wx=freshness(weather?.observed,now,60)
+  const current=road.nearest
+  $('road-state').textContent=current?.status==='recent'?'Recent hourly road sensor':current?'Delayed road sensor':'Historical / estimated road activity'
+  $('road-state').dataset.state=current?.status||'unavailable'
+  $('road-reading').textContent=current?current.count.toLocaleString('en-AU')+' cars / reported hour · '+current.name:historical?historical.perHour.toLocaleString('en-AU')+' cars/h (historical 7-day mean) · '+historical.name:'No nearby road sensor; estimated density'
+  $('road-date').textContent=current?'Hour beginning '+melbourneStamp.format(current.observed)+' · '+formatDistance(current.meters)+' away · '+ageLabel(current.observed,now)+(current.geometryDate?' · mapped count-line location':''):historical?historical.start+' to '+historical.end+' (end exclusive) · historical, not live':'Traffic density is simulated'
+  $('road-calibration').textContent=road.mean!==undefined?road.recent+' nearby recent count line'+(road.recent===1?'':'s')+' inform car density; counts are not speeds or congestion.':'Simulation uses historical/time-of-day estimates until a recent local count arrives.'
+  $('google-traffic').setAttribute('href',googleTrafficUrl(position))
+  $('weather-state').textContent=weather?wx==='recent'?'Current weather model':'Weather model · delayed':'Weather unavailable'
+  $('weather-state').dataset.state=wx
+  $('weather-detail').textContent=weather?weather.temperature.toFixed(1)+'°C · '+weatherLabel(weather.code)+' · '+Math.round(weather.humidity)+'% humidity':'No current model reading'
+  $('weather-time').textContent=weather?'Model time '+melbourneStamp.format(weather.observed)+' · '+ageLabel(weather.observed,now)+' · wind '+Math.round(weather.wind)+' km/h': 'Solar day/night still uses Melbourne time'
+  $('solar-state').textContent='Local solar phase: '+environment.phase+' · sun '+Math.round(environment.altitude)+'° above horizon (negative at night)'
+  $('event-freshness').textContent=events?'Event index: '+eventListings.length+' dated listings · '+ageLabel(Date.parse(events.retrieved),now)+(now-Date.parse(events.retrieved)>2*3600000?' · delayed':''):'Event index unavailable'
   $('npc-count').textContent=String(count?.pedestrians||0);$('car-count').textContent=String(count?.cars||0);$('tram-count').textContent=String(count?.trams||0)
-  const source=footfall.source==='live'?'Recent sensor counts':footfall.source==='delayed'?'Last available counts · delayed':'No recent sensor reading'
-  $('foot-state').textContent=source
+  const source=reading?.status==='recent'?'Recent pedestrian sensor':reading?'Last available count · delayed':'No recent local sensor reading'
+  $('foot-state').textContent=source;$('foot-state').dataset.state=reading?.status||'unavailable'
   $('foot-count').textContent=reading?reading.count.toLocaleString('en-AU'):'—'
   $('foot-sensor').textContent=reading?reading.name+' · '+formatDistance(reading.meters)+' away':'No reporting sensor within 450 m'
-  $('foot-time').textContent=reading&&Number.isFinite(reading.latest)?'Last reading '+new Intl.DateTimeFormat('en-AU',{timeZone:'Australia/Melbourne',dateStyle:'medium',timeStyle:'short'}).format(reading.latest):'Crowd density uses time-of-day simulation'
-  $('activity-pill-text').textContent=reading?reading.count.toLocaleString('en-AU')+' crossings/h · '+(footfall.source==='live'?'recent':'delayed'):'City activity · simulated'
+  $('foot-time').textContent=reading&&Number.isFinite(reading.latest)?'Last reading '+melbourneStamp.format(reading.latest)+' · '+ageLabel(reading.latest,now):'Crowd density uses time-of-day simulation'
+  $('activity-pill-text').textContent=reading?reading.count.toLocaleString('en-AU')+' crossings/h · '+reading.status:'City activity · simulated'
   const list=$('sensor-list');list.replaceChildren()
-  for(const s of footfall.readings.slice(0,5)){
+  for(const s of road.near.slice(0,4)){
     const row=document.createElement('div');row.className='sensor-line'
     const name=document.createElement('span');name.textContent=s.name
-    const val=document.createElement('span');val.textContent=s.count.toLocaleString('en-AU')+' / hour';row.append(name,val);list.append(row)
+    const val=document.createElement('span');val.textContent=s.count.toLocaleString('en-AU')+' cars/h · '+s.status;row.append(name,val);list.append(row)
   }
+  updateLiveStatus()
 }
 async function refreshFootfall(force=false){
- if(fetchingFoot||(!force&&footAt&&distance(footAt,position)<350&&Date.now()-footFetched<5*60000))return
- if(!force&&Date.now()-footFetched<30000)return
+ if(fetchingFoot||(!force&&footAt&&distance(footAt,position)<350&&Date.now()-footFetched<5*MINUTE))return
+ if(!force&&Date.now()-footFetched<MINUTE)return
  fetchingFoot=true;footAt={...position};footFetched=Date.now()
- try{footfall=await getFootfall(footAt);avatar?.setCrowdDensity(crowdDensity(footfall,position));renderActivity()}finally{fetchingFoot=false}
+ try{
+  const result=await getFootfall(footAt)
+  if(result.readings.length){
+   // Keep last successful local readings across temporary feed errors.
+   const newest=new Map(footfall.readings.map(r=>[r.id,r]));for(const r of result.readings)if(!newest.has(r.id)||newest.get(r.id)!.latest<=r.latest)newest.set(r.id,r)
+   footfall={...result,readings:[...newest.values()].filter(r=>distance(r.location,position)<1800)}
+  }
+  updateActivityDensity();renderActivity()
+ }finally{fetchingFoot=false}
 }
 
 let markerSignature=''
@@ -387,7 +471,7 @@ function updateHud() {
   $('heading').textContent=cardinal(cameraHeading)+' · '+Math.round(cameraHeading%360)+'°'
   $('compass-arrow').style.transform='rotate('+(-cameraHeading)+'deg)'
   renderWiki();if(!guideCollapsed)renderPlaces();if(activeTab==='activity'||performance.now()%1000<320)renderActivity()
-  $('local-time').textContent=new Intl.DateTimeFormat('en-AU',{timeZone:'Australia/Melbourne',hour:'2-digit',minute:'2-digit'}).format(new Date())+' local'
+  updateLiveStatus()
   $('city-speed').textContent=driving?'Driving':skating?'Skateboard · '+Math.round((skate?.speed||0)*3.6)+' km/h':pressed.has('shift')?'Running':'On foot';updateVehicleHud()
   const street=navigation?.street(position)
   $('street-context').textContent=street?'Nearest street: '+street:'Walk toward a named street'
@@ -543,7 +627,7 @@ function frame(now: number) {
     }
     if(now-lastSignUpdate>45){lastSignUpdate=now;updateWorldSigns(now)}
     if(now-lastBuildings>(driving?2200:1600)){lastBuildings=now;loadBuildings()}
-    if(now-lastHud>300){lastHud=now;updateHud();void refreshWiki();void refreshFootfall();void refreshEvents();updateWikiMarkers()}
+    if(now-lastHud>300){lastHud=now;updateHud();void refreshWiki();void refreshFootfall();updateWikiMarkers();updateEnvironment()}
   }
   requestAnimationFrame(frame)
 }
@@ -565,7 +649,7 @@ function reset() {
   stopDriveView();position={...START};walked=0;driven=0;skated=0;driving=false;skating=false;skate=undefined;pendingSkate=false;car=undefined;cameraHeading=START_HEADING;playerHeading=START_HEADING;trail=[{...START}];target=undefined;pressed.clear()
   if(overview)setOverview(false)
   if(ready){driveDataDirty=true;driveGeoAt=undefined;avatar.setSkateboard(false);avatar.update(position,START_HEADING,false,false,0);avatar.setVehicle(undefined,false,0,false);follow();loadBuildings()}
-  wikiAt=undefined;lastWiki=0;footAt=undefined;updateHud();void refreshWiki(true);void refreshFootfall(true)
+  wikiAt=undefined;lastWiki=0;footAt=undefined;updateHud();void refreshWiki(true);void refreshFootfall(true);updateActivityDensity()
   notice('Returned to Flinders Street / St Paul’s Cathedral')
 }
 function switchCamera(){wideView=!wideView;$('camera-btn').innerHTML=wideView?'◉ <span>Wide</span>':'◉ <span>Close</span>';notice(wideView?'Wide camera':'Close camera');follow()}
@@ -592,7 +676,8 @@ function installControls() {
   })
   window.addEventListener('keyup',e=>pressed.delete(keyAlias[e.key.toLowerCase()]||e.key.toLowerCase()))
   window.addEventListener('blur',()=>pressed.clear())
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)pressed.clear()})
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)pressed.clear();else if(ready){updateEnvironment(true);refreshFeeds();renderActivity()}})
+  window.addEventListener('online',()=>{if(ready)refreshFeeds(true)})
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-key]')) {
     const key=btn.dataset.key!
     const stop=()=>{pressed.delete(key);btn.classList.remove('active')}
@@ -622,6 +707,8 @@ function installControls() {
   $('toggle-wiki').addEventListener('click',()=>{guideCollapsed=!guideCollapsed;setTab(activeTab,false)})
   for(const tab of ['places','wiki','activity'] as const)$(tab+'-tab').addEventListener('click',()=>setTab(tab))
   $('activity-pill').addEventListener('click',()=>setTab('activity'))
+  $('live-city-btn').addEventListener('click',()=>{setTab('activity');renderActivity()})
+  $('refresh-city').addEventListener('click',()=>{refreshFeeds(true);notice('Refreshing public city feeds…')})
   $('place-search').addEventListener('input',()=>{selectedPlace=undefined;lastCandidateUpdate=0;renderPlaces(true);updatePlaceMap()})
   $('place-filter').addEventListener('change',()=>{selectedPlace=undefined;lastCandidateUpdate=0;renderPlaces(true);updatePlaceMap()})
   $('show-pointers').addEventListener('change',()=>updateWorldSigns())
@@ -676,8 +763,10 @@ async function initialize() {
     navigation=new NavigationMap(map,$<HTMLCanvasElement>('mini-map'))
     ready=true;status('City ready','ready');$('camera-btn').innerHTML='◉ <span>Wide</span>';setTab('places',false)
     void loadBusinessSnapshot().then(data=>{businessPlaces=data;refreshPlaces();avatar.setStorefronts(allPlaces,cityDetail?cityDetail.nearBuildings(position,140):buildings);renderPlaces(true);updateWorldSigns();updatePlaceMap()})
-    void refreshFootfall(true);void refreshEvents(true)
-    void loadRoadProfile().then(data=>{roadProfile=data;avatar.setCarDensity(carDensity(nearestRoadReading(data,position)));renderActivity()})
+    updateEnvironment(true);refreshFeeds(true)
+    // Refresh independently of the game loop, including map and help screens.
+    window.setInterval(()=>{if(!document.hidden){updateEnvironment();refreshFeeds();renderActivity()}},30000)
+    void loadRoadProfile().then(data=>{roadProfile=data;updateActivityDensity();renderActivity()})
     loadBuildings();follow();updateWikiMarkers();updateHud();void refreshWiki(true)
     requestAnimationFrame(frame)
     if(matchMedia('(max-width:650px)').matches){guideCollapsed=true;setTab('places',false)}

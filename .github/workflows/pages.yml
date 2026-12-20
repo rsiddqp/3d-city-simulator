@@ -3,7 +3,7 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: '17 */6 * * *'
+    - cron: '17 * * * *'
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,6 +26,29 @@ jobs:
       - name: Refresh official event index
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: python3 scripts/update-events.py
+      - name: Preserve published road count-line index
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          curl -fsSL --max-time 20 https://rsiddqp.github.io/3d-city-simulator/road-locations.json -o /tmp/published-road-locations.json || true
+          python3 - <<'PYTHON'
+          import json
+          from pathlib import Path
+          try:
+              old = Path('/tmp/published-road-locations.json')
+              dest = Path('public/road-locations.json')
+              previous = json.loads(old.read_text())
+              bundled = json.loads(dest.read_text())
+              if len(previous['lines']) >= 20 and previous['retrieved'] > bundled['retrieved']:
+                  dest.write_text(old.read_text())
+          except (OSError, KeyError, ValueError, TypeError):
+              pass
+          PYTHON
+      - name: Refresh road count-line coordinates
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+        run: |
+          if [ "$(date -u +%H)" = "00" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            python3 scripts/update-road-locations.py || echo 'Using bundled count-line coordinate index'
+          fi
       - run: npm run build
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

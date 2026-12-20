@@ -22,6 +22,13 @@ export class UrbanDetail {
   add('lamp',new THREE.CylinderGeometry(.052,.085,1,10),0x4b5456,160)
   add('arm',new THREE.BoxGeometry(1,1,1),0x4b5456,160)
   add('luminaire',new THREE.BoxGeometry(1,1,1),0xd6dce0,160)
+  const glowCanvas=document.createElement('canvas');glowCanvas.width=glowCanvas.height=64
+  const gc=glowCanvas.getContext('2d')!,gr=gc.createRadialGradient(32,32,1,32,32,32)
+  gr.addColorStop(0,'rgba(255,213,144,.72)');gr.addColorStop(.32,'rgba(255,194,110,.27)');gr.addColorStop(1,'rgba(255,190,100,0)')
+  gc.fillStyle=gr;gc.fillRect(0,0,64,64)
+  const poolGeometry=new THREE.PlaneGeometry(1,1);poolGeometry.rotateX(-Math.PI/2)
+  const glow=new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(glowCanvas),transparent:true,opacity:0,depthWrite:false,blending:THREE.AdditiveBlending,side:THREE.DoubleSide})
+  add('lampPool',poolGeometry,0xffffff,160,glow);this.meshes.lampPool.visible=false
   add('seam',new THREE.BoxGeometry(1,1,1),0x777d79,1400,new THREE.MeshBasicMaterial({color:0x747875,transparent:true,opacity:.36,depthWrite:false}))
   add('kerb',new THREE.BoxGeometry(1,1,1),0xb4b4ae,500)
   add('crossing',new THREE.BoxGeometry(1,1,1),0xe8e7de,180)
@@ -37,6 +44,12 @@ export class UrbanDetail {
   const ground=new THREE.MeshBasicMaterial({map:texture,transparent:true,depthWrite:false,side:THREE.DoubleSide})
   const plane=new THREE.PlaneGeometry(1,1);plane.rotateX(-Math.PI/2)
   add('grain',plane,0xffffff,750,ground)
+ }
+ setNight(night:number){
+  const lamp=this.meshes.luminaire.material as THREE.MeshStandardMaterial
+  lamp.emissive.set(0xffd5a0);lamp.emissiveIntensity=night*2.2
+  this.meshes.lampPool.visible=night>.08
+  ;(this.meshes.lampPool.material as THREE.MeshBasicMaterial).opacity=night*.62
  }
  setDriving(driving:boolean){this.driving=driving;this.meshes.grain.visible=!driving;this.meshes.kerb.visible=!driving;for(const [k,m] of Object.entries(this.meshes))if(k.startsWith("signal")||["red","amber","green"].includes(k))m.visible=false}
  receive(roads:StreetSegment[],p:Location,blocked:(p:Location)=>boolean){
@@ -68,7 +81,7 @@ export class UrbanDetail {
      if(distance(p,point)>225||blocked(point)||lamps.some(x=>distance(x,point)<16)||local.some(other=>other!==r&&segmentHits(point,other,0)))continue
      lamps.push(point);add('lamp',point,2.8,h,1,5.5,1)
      const overhang=move(point,h-side*90,.67)
-     add('arm',overhang,5.48,h,1.4,.085,.085);add('luminaire',move(point,h-side*90,1.28),5.42,h,.52,.15,.25)
+     add('arm',overhang,5.48,h,1.4,.085,.085);add('luminaire',move(point,h-side*90,1.28),5.42,h,.52,.15,.25);add('lampPool',move(point,h-side*90,1.5),.025,h,13,1,13)
     }
    }
    if(r.width<10||r.length<16)continue

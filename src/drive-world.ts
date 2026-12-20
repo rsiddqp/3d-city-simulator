@@ -172,10 +172,34 @@ export class DriveWorld{
    paint:flat(0xe7e5da),rail:flat(0x414c53),wire:flat(0x4b5658),grass:flat(0xffffff,stipple('#77926a',123)),water:new THREE.MeshStandardMaterial({color:0x598899,roughness:.28,metalness:.18,side:THREE.DoubleSide}),
    shadow:new THREE.MeshBasicMaterial({color:0x243946,transparent:true,opacity:.085,depthWrite:false,side:THREE.DoubleSide})
   }
+  // Matching emissive window masks avoid illuminating entire walls at night.
+  for(const key of ['old','modern','station','stationGround','cathedral','heritage','storey']){
+   const modern=key==='modern',heritage=!['old','modern','storey'].includes(key)
+   const m=this.materials[key] as THREE.MeshStandardMaterial
+   m.emissive.set(0xffcc83);m.emissiveIntensity=0
+   m.emissiveMap=texture(128,ctx=>{
+    ctx.fillStyle='#000';ctx.fillRect(0,0,128,128)
+    const x=key==='storey'?14:heritage?32:modern?11:23,y=key==='storey'?28:heritage?33:modern?13:24,w=128-x*2,h=key==='storey'?60:heritage?77:modern?99:76
+    ctx.fillStyle='#806843';ctx.fillRect(x,y,w,h)
+    ctx.fillStyle='#d8b786';ctx.fillRect(x+2,y+3,w*.43,h*.55)
+    ctx.fillStyle='#342a1e';ctx.fillRect(62,y,5,h);ctx.fillRect(x,y+h*.55,w,3)
+   })
+  }
   const tex=stipple('#b2b0a6',28);tex.repeat.set(380,380)
   this.ground=new THREE.Mesh(new THREE.PlaneGeometry(1800,1800),new THREE.MeshStandardMaterial({map:tex,roughness:1,color:0xffffff}))
   this.ground.rotation.x=-Math.PI/2;this.ground.position.y=-.21;this.ground.frustumCulled=false
   this.group.add(this.ground,this.terrain)
+ }
+ setEnvironment(night:number,rain:number){
+  for(const key of ['old','modern','station','stationGround','cathedral','heritage','storey']){
+   const m=this.materials[key] as THREE.MeshStandardMaterial
+   m.emissiveIntensity=night*(key==='storey'?1.25:key==='cathedral'?.45:.68)
+  }
+  for(const key of ['road','sidewalk','bluestone','path']){
+   const m=this.materials[key] as THREE.MeshStandardMaterial
+   m.color.set(0xffffff).lerp(new THREE.Color(0x85929a),rain*.65)
+   m.roughness=.93-rain*.56;m.metalness=rain*.12
+  }
  }
  hasWorld(){return this.terrain.children.length>0}
  needsRefresh(position:Location){return !this.anchor||distance(this.anchor,position)>110}

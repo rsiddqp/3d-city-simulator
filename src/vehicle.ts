@@ -7,6 +7,9 @@ export class PlayerVehicle {
  private wheels:THREE.Group[]=[]
  private steeringWheels:THREE.Group[]=[]
  private brakeLights:THREE.MeshStandardMaterial
+ private headLights:THREE.MeshStandardMaterial
+ private night=0
+ private beam:THREE.Mesh
  private wheelSpin=0
  private paint?:THREE.MeshStandardMaterial
  private rearBumper?:THREE.Mesh
@@ -14,7 +17,7 @@ export class PlayerVehicle {
   const standard=(color:number,roughness=.62,metalness=.12)=>new THREE.MeshStandardMaterial({color,roughness,metalness})
   const paint=standard(0x305b77,.40,.20),trim=standard(0x202628,.64),glass=standard(0x253d4b,.23,.25),rubber=standard(0x1c1e21,.91),alloy=standard(0xb6bdc2,.32,.56),white=standard(0xe7e7db)
   this.paint=paint
-  const head=new THREE.MeshStandardMaterial({color:0xfff7df,emissive:0xffebc2,emissiveIntensity:.33})
+  const head=this.headLights=new THREE.MeshStandardMaterial({color:0xfff7df,emissive:0xffebc2,emissiveIntensity:.33})
   this.brakeLights=new THREE.MeshStandardMaterial({color:0xc92831,emissive:0xc92831,emissiveIntensity:.4})
   const box=(w:number,h:number,d:number,x:number,y:number,z:number,mat:THREE.Material,parent=this.group)=>{
    const mesh=new THREE.Mesh((mat===paint||mat===trim)?new RoundedBoxGeometry(w,h,d,2,Math.min(.065,w*.13,h*.22,d*.15)):new THREE.BoxGeometry(w,h,d),mat);mesh.position.set(x,y,z);parent.add(mesh);return mesh
@@ -52,8 +55,14 @@ export class PlayerVehicle {
   const canvas=document.createElement('canvas');canvas.width=canvas.height=64
   const ctx=canvas.getContext('2d')!;const grad=ctx.createRadialGradient(32,32,5,32,32,32);grad.addColorStop(0,'rgba(0,0,0,.65)');grad.addColorStop(1,'rgba(0,0,0,0)');ctx.fillStyle=grad;ctx.fillRect(0,0,64,64)
   const shadow=new THREE.Mesh(new THREE.PlaneGeometry(3.2,5.7),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(canvas),transparent:true,depthWrite:false}));shadow.rotation.x=-Math.PI/2;shadow.position.y=.006;this.group.add(shadow)
+  const beamCanvas=document.createElement('canvas');beamCanvas.width=32;beamCanvas.height=64
+  const bc=beamCanvas.getContext('2d')!,bgrad=bc.createRadialGradient(16,32,2,16,32,31)
+  bgrad.addColorStop(0,'rgba(255,239,185,.6)');bgrad.addColorStop(1,'rgba(255,239,185,0)');bc.fillStyle=bgrad;bc.fillRect(0,0,32,64)
+  this.beam=new THREE.Mesh(new THREE.PlaneGeometry(7,18),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(beamCanvas),transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,opacity:0}))
+  this.beam.rotation.x=-Math.PI/2;this.beam.position.set(0,.10,-10);this.beam.visible=false;this.group.add(this.beam)
   this.group.visible=false
  }
+ setNight(night:number){this.night=night;this.headLights.emissiveIntensity=.3+night*2;this.beam.visible=night>.08;(this.beam.material as THREE.MeshBasicMaterial).opacity=night*.7}
  update(car:VehicleState|undefined,position:Location,dt:number,braking:boolean){
   this.group.visible=!!car;if(!car)return
   this.group.position.set((car.position.lng-position.lng)*111195*Math.cos(position.lat*Math.PI/180),-.07,-(car.position.lat-position.lat)*111195)
@@ -61,7 +70,7 @@ export class PlayerVehicle {
   this.wheelSpin-=car.speed*dt/.33
   for(const w of this.wheels)w.rotation.x=this.wheelSpin
   for(const h of this.steeringWheels)h.rotation.y=-car.steering*.50
-  this.brakeLights.emissiveIntensity=braking?2.1:.35
+  this.brakeLights.emissiveIntensity=braking?2.1:.25+this.night*.8
   const damage=car.damage||0;if(this.paint){this.paint.color.set(0x305b77).lerp(new THREE.Color(0x59636a),damage*.74);this.paint.roughness=.40+damage*.45}if(this.rearBumper)this.rearBumper.rotation.z=damage*.18
  }
 }

@@ -3,6 +3,7 @@ import type {Location} from './geo'
 import {move} from './geo'
 import {DriveWorld,local,type WorldData} from './drive-world'
 import {chaseState,smoothChase,type ChaseState} from './chase-camera'
+import {cityEnvironment,type CityEnvironment} from './live-city'
 
 /** This renderer owns a real perspective camera; MapLibre is a data provider,
  * not the driving viewport. All distances are in metres. */
@@ -14,6 +15,11 @@ export class DriveRenderer {
  private sky=new THREE.Color(0xb8cfe0)
  private fog=new THREE.FogExp2(0xb8cfe0,.0035)
  private active=false
+ private environment=cityEnvironment()
+ private drops:THREE.LineSegments
+ private particles:Float32Array
+ private rainPositions:Float32Array
+ private dropCount=260
  private quality:0|1|2=0
  private skyDome:THREE.Mesh
  private lastWidth=0
@@ -42,24 +48,73 @@ export class DriveRenderer {
   this.scene.add(this.world.group);this.world.group.visible=false
   this.skyDome=new THREE.Mesh(new THREE.SphereGeometry(1100,24,12),new THREE.ShaderMaterial({
     side:THREE.BackSide,depthWrite:false,fog:false,
-    uniforms:{top:{value:new THREE.Color(0x84b3d9)},horizon:{value:this.sky}},
+    uniforms:{top:{value:new THREE.Color(0x84b3d9)},horizon:{value:this.sky},cloud:{value:.15},night:{value:0},sun:{value:new THREE.Vector3(0,1,0)},sunGlow:{value:0}},
     vertexShader:'varying vec3 dir; void main(){dir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
-    fragmentShader:`varying vec3 dir;uniform vec3 top;uniform vec3 horizon;void main(){float t=pow(clamp(normalize(dir).y,0.0,1.0),0.5);gl_FragColor=vec4(mix(horizon,top,t),1.0);
+    fragmentShader:`varying vec3 dir;uniform vec3 top;uniform vec3 horizon;uniform float cloud;uniform float night;uniform vec3 sun;uniform float sunGlow;
+float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),f.x),f.y);}
+void main(){
+ vec3 d=normalize(dir);float t=pow(clamp(d.y,0.0,1.0),.5);vec3 col=mix(horizon,top,t);
+ vec2 uv=d.xz/(max(.18,d.y)+.19)*2.9;
+ float v=n(uv)*.58+n(uv*2.1)*.27+n(uv*4.2)*.15;
+ float clouds=smoothstep(1.0-cloud*.94,1.18-cloud*.94,v)*smoothstep(.02,.25,d.y);
+ vec3 cloudCol=mix(vec3(.64,.70,.74),vec3(.055,.075,.12),night);
+ col=mix(col,cloudCol,clouds*.83);
+ float sd=max(0.0,dot(d,sun));col+=vec3(1.,.72,.35)*sunGlow*(pow(sd,125.)*.18+smoothstep(.9993,.9998,sd)*.85)*(1.-clouds);
+ gl_FragColor=vec4(col,1.0);
 #include <tonemapping_fragment>
 #include <colorspace_fragment>
 }`
   }))
   this.skyDome.visible=false;this.skyDome.renderOrder=-1000;this.scene.add(this.skyDome)
+  this.particles=new Float32Array(this.dropCount*3)
+  this.rainPositions=new Float32Array(this.dropCount*6)
+  for(let i=0;i<this.dropCount;i++){this.particles[i*3]=(Math.random()-.5)*44;this.particles[i*3+1]=Math.random()*20;this.particles[i*3+2]=(Math.random()-.5)*44}
+  const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.BufferAttribute(this.rainPositions,3).setUsage(THREE.DynamicDrawUsage))
+  this.drops=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({color:0xc8e1ee,transparent:true,opacity:.35,depthWrite:false}))
+  this.drops.frustumCulled=false;this.drops.visible=false;this.scene.add(this.drops)
+  this.setEnvironment(this.environment)
  }
  get enabled(){return this.active}
  start(data:WorldData,p:Location,heading:number,wide:boolean,driving=true){
   if(!this.world.receive(data,p,!this.world.hasWorld())&&!this.world.hasWorld())return false
   this.active=true;this.container.hidden=false;this.world.group.visible=true;this.skyDome.visible=true
-  this.scene.background=this.sky;this.scene.fog=this.fog;this.state=chaseState(heading,wide,0,driving)
+  this.scene.background=this.sky;this.scene.fog=this.fog;this.drops.visible=this.environment.rain>.035;this.state=chaseState(heading,wide,0,driving)
   this.resize(true);if(this.camera.aspect<.75){this.state.distance*=1.27;this.state.height*=1.15;this.state.lookAhead+=1.1}return true
  }
  stop(){
-  this.active=false;this.container.hidden=true;this.world.group.visible=false;this.skyDome.visible=false;this.scene.background=null;this.scene.fog=null;this.state=undefined
+  this.active=false;this.container.hidden=true;this.world.group.visible=false;this.skyDome.visible=false;this.drops.visible=false;this.scene.background=null;this.scene.fog=null;this.state=undefined
+ }
+ setEnvironment(env:CityEnvironment){
+  this.environment=env
+  const d=env.daylight,night=1-d,cloud=env.cloud
+  this.sky.set(0x101a31).lerp(new THREE.Color(0xb8cfe0),d).lerp(new THREE.Color(0xdca883),env.twilight*.36).lerp(new THREE.Color(0x8e9ba4),cloud*d*.33)
+  this.fog.color.copy(this.sky);this.fog.density=.0035+env.fog*.014+env.rain*.0028
+  this.renderer.setClearColor(this.sky,1)
+  const uniforms=(this.skyDome.material as THREE.ShaderMaterial).uniforms
+  uniforms.top.value.set(0x071329).lerp(new THREE.Color(0x84b3d9),d).lerp(new THREE.Color(0x748090),cloud*d*.45)
+  uniforms.cloud.value=cloud;uniforms.night.value=night;uniforms.sunGlow.value=d*(1-cloud*.8)
+  const a=env.azimuth*Math.PI/180,h=env.altitude*Math.PI/180
+  uniforms.sun.value.set(Math.sin(a)*Math.cos(h),Math.sin(h),-Math.cos(a)*Math.cos(h))
+  this.world.setEnvironment(night,env.rain)
+  this.drops.visible=this.active&&env.rain>.035
+  ;(this.drops.material as THREE.LineBasicMaterial).opacity=.18+env.rain*.26
+  this.drops.geometry.setDrawRange(0,2*Math.round(this.dropCount*Math.min(1,.14+env.rain)))
+  this.container.dataset.dayPhase=env.phase;this.container.dataset.weather=env.weatherLabel;this.container.dataset.rain=env.rain.toFixed(2)
+ }
+ private updateRain(dt:number){
+  if(!this.drops.visible)return
+  const env=this.environment,rad=env.windDirection*Math.PI/180,wx=-Math.sin(rad)*Math.min(4,env.wind*.1),wz=Math.cos(rad)*Math.min(4,env.wind*.1)
+  for(let i=0;i<this.dropCount;i++){
+   const j=i*3,k=i*6
+   let x=this.particles[j]+wx*dt,y=this.particles[j+1]-(10+env.rain*6)*dt,z=this.particles[j+2]+wz*dt
+   if(y<.05){y=18+Math.random()*4;x=(Math.random()-.5)*44;z=(Math.random()-.5)*44}
+   if(Math.abs(x)>23)x=-Math.sign(x)*22;if(Math.abs(z)>23)z=-Math.sign(z)*22
+   this.particles[j]=x;this.particles[j+1]=y;this.particles[j+2]=z
+   this.rainPositions[k]=x;this.rainPositions[k+1]=y;this.rainPositions[k+2]=z
+   this.rainPositions[k+3]=x-wx*.045;this.rainPositions[k+4]=y+.55;this.rainPositions[k+5]=z-wz*.045
+  }
+  this.drops.geometry.getAttribute('position').needsUpdate=true
  }
  refresh(data:WorldData,p:Location){if(this.active)this.world.receive(data,p)}
  cycleQuality(){
@@ -81,7 +136,7 @@ export class DriveRenderer {
  }
  render(p:Location,heading:number,speed:number,wide:boolean,dt:number,blocked:(p:Location)=>boolean,rawDt=dt,driving=true){
   if(!this.active)return
-  this.resize();this.world.update(p)
+  this.resize();this.world.update(p);this.updateRain(dt)
   const wantedFov=driving?(this.camera.aspect<.75?65:57):(this.camera.aspect<.75?72:66);const nextFov=this.camera.fov+(wantedFov-this.camera.fov)*(1-Math.exp(-6*Math.max(.016,dt)));if(Math.abs(nextFov-this.camera.fov)>.03){this.camera.fov=nextFov;this.camera.updateProjectionMatrix()}
   // Low-frequency resolution adjustment with hysteresis avoids resizing every frame.
   if(rawDt>0&&rawDt<.5){
@@ -114,5 +169,5 @@ export class DriveRenderer {
   if(this.point.z>1||this.point.z< -1)return undefined
   return {x:(this.point.x+1)*this.lastWidth/2,y:(1-this.point.y)*this.lastHeight/2}
  }
- dispose(){this.stop();this.renderer.dispose();this.renderer.domElement.remove();this.scene.remove(this.world.group,this.skyDome);this.skyDome.geometry.dispose();(this.skyDome.material as THREE.Material).dispose()}
+ dispose(){this.stop();this.renderer.dispose();this.renderer.domElement.remove();this.scene.remove(this.world.group,this.skyDome,this.drops);this.drops.geometry.dispose();(this.drops.material as THREE.Material).dispose();this.skyDome.geometry.dispose();(this.skyDome.material as THREE.Material).dispose()}
 }

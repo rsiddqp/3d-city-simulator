@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import type { MapGeoJSONFeature } from 'maplibre-gl'
 import { distance, move, type Location } from './geo.ts'
 import { bearing } from './navigation.ts'
-import { TrafficSimulation } from './traffic-sim.ts'
+import { TrafficSimulation,type ActivitySample } from './traffic-sim.ts'
 import type {CityDetail} from './city-detail'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 export type ActorKind='pedestrian'|'car'|'tram'
@@ -154,8 +154,14 @@ export class CityTraffic {
   add('tramPantograph',new THREE.BoxGeometry(.09,.09,1.23),0x4e585d,32)
  }
  receive(features:MapGeoJSONFeature[],position:Location,blocked:(p:Location)=>boolean,detail?:CityDetail,heading=0){this.sim.receive(streetSegments(features,position,560),position,blocked,detail?{signals:detail.signals,covers:p=>detail.covers(p),sidewalk:p=>detail.sidewalk(p),road:p=>detail.road(p)}:{},heading,this.playerCar)}
- setDensity(value:number,_p:Location){this.sim.setDensity('pedestrian',Math.min(70,Math.max(38,value+26)))}
- setCarDensity(value:number,_p:Location){this.sim.setDensity('car',Math.min(44,Math.max(26,value+14)))}
+ setDensity(value:number,_p:Location){this.sim.setDensity('pedestrian',Math.min(76,Math.max(10,value+10)))}
+ setActivitySamples(car:ActivitySample[],pedestrian:ActivitySample[]){this.sim.setActivitySamples(car,pedestrian)}
+ setTramDensity(value:number){this.sim.setDensity('tram',value)}
+ setAtmosphere(night:number,rain:number){
+  for(const name of ['front','rear','tramLamp','tramDestination']){const m=this.meshes[name].material as THREE.MeshStandardMaterial;m.emissive.copy(m.color);m.emissiveIntensity=.15+night*1.3}
+  this.sim.setWeather(rain)
+ }
+ setCarDensity(value:number,_p:Location){this.sim.setDensity('car',Math.min(48,Math.max(8,value+9)))}
  setPlayerCar(p:Location|undefined){this.playerCar=p}
  occupiedForSummon(p:Location){return this.sim.actors.some(a=>distance(a.position,p)<(a.kind==='tram'?12:a.kind==='car'?5:2.5))}
  impact(previous:Location,next:Location,heading:number,speed:number){return this.sim.impact(previous,next,heading,speed)}
