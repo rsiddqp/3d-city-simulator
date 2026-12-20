@@ -3,7 +3,7 @@ import type { MapGeoJSONFeature } from 'maplibre-gl'
 import { distance, move, type Location } from './geo.ts'
 import { bearing } from './navigation.ts'
 export type ActorKind='pedestrian'|'car'|'tram'
-export type StreetSegment={a:Location;b:Location;length:number;heading:number;kind:'road'|'path'|'rail';width:number;key:string}
+export type StreetSegment={a:Location;b:Location;length:number;heading:number;kind:'road'|'path'|'rail';width:number;key:string;oneway?:boolean}
 export type ActorRoute={segment:StreetSegment;kind:ActorKind;along:number;direction:1|-1;offset:number;speed:number;phase:number;style:number}
 const roadWidths:Record<string,number>={motorway:16,trunk:16,primary:13,secondary:13,tertiary:10,minor:8,street:8,street_limited:8,service:4,track:3}
 const random=(seed:number)=>{const n=Math.sin(seed*91.775+0.37)*43758.5453;return n-Math.floor(n)}
@@ -17,12 +17,12 @@ export function streetSegments(features:MapGeoJSONFeature[],p:Location):StreetSe
   const lines=g.type==='LineString'?[g.coordinates]:g.type==='MultiLineString'?g.coordinates:[]
   for(const line of lines)for(let i=1;i<line.length;i++){
    const a={lng:line[i-1][0],lat:line[i-1][1]},b={lng:line[i][0],lat:line[i][1]},length=distance(a,b)
-   if(length<13||!Number.isFinite(length))continue
+   if(length<1.5||!Number.isFinite(length))continue
    const middle=move(a,bearing(a,b),length/2)
    if(distance(p,middle)>170+length/2)continue
    const key=[a.lng.toFixed(5)+','+a.lat.toFixed(5),b.lng.toFixed(5)+','+b.lat.toFixed(5)].sort().join(':')+kind
    if(seen.has(key))continue;seen.add(key)
-   result.push({a,b,length,heading:bearing(a,b),kind,width:roadWidths[cls]||2,key})
+   result.push({a,b,length,heading:bearing(a,b),kind,width:roadWidths[cls]||2,key,oneway:f.properties?.oneway===true||f.properties?.oneway===1||f.properties?.oneway==='yes'})
   }
  }
  return result.sort((a,b)=>distance(p,routePoint(a,a.length/2,0))-distance(p,routePoint(b,b.length/2,0)))
@@ -38,7 +38,7 @@ export function createRoutes(segments:StreetSegment[],p:Location,density:number,
   let attempts=0
   for(let i=0;i<num&&attempts<num*12;attempts++){
    const seed=attempts+kind.length*129,segment=available[attempts%Math.min(available.length,kind==='tram'?5:20)]
-   const direction=(random(seed+2)>.5?1:-1) as 1|-1
+   const direction=(kind==='car'&&segment.oneway?1:random(seed+2)>.5?1:-1) as 1|-1
    const offset=kind==='pedestrian'?(segment.kind==='road'?segment.width/2+1.25:.45)*(random(seed+3)>.5?1:-1):kind==='car'?-direction*Math.min(segment.width/4,3):0
    const margin=kind==='tram'?Math.min(9,segment.length*.2):kind==='car'?3:1
    const span=segment.length-2*margin;if(span<4)continue
@@ -64,6 +64,33 @@ export function advanceRoute(actor:ActorRoute,dt:number){
  }
  actor.phase+=dt*actor.speed*5
 }
+export function continueRoute(actor:ActorRoute,dt:number,segments:StreetSegment[]){
+ const margin=actor.kind==='tram'?Math.min(9,actor.segment.length*.2):actor.kind==='car'?3:1
+ const next=actor.along+actor.speed*dt*actor.direction
+ // Choose a connected mapped segment before the endpoint; avoid immediate U-turns.
+ if(actor.kind!=='pedestrian'&&(next>=actor.segment.length-margin||next<=margin)){
+  const end=actor.direction===1?actor.segment.b:actor.segment.a
+  const oldHeading=(actor.segment.heading+(actor.direction===-1?180:0))%360
+  const options:{segment:StreetSegment;direction:1|-1;turn:number;gap:number}[]=[]
+  for(const s of segments){
+   if(s.key===actor.segment.key||s.kind!==actor.segment.kind||s.length<10||actor.kind==='car'&&s.width<5)continue
+   for(const d of [1,-1] as const){
+    if(actor.kind==='car'&&s.oneway&&d===-1)continue
+    const gap=distance(end,d===1?s.a:s.b);if(gap>3)continue
+    const heading=(s.heading+(d===-1?180:0))%360,turn=Math.abs((heading-oldHeading+540)%360-180)
+    if(turn<105)options.push({segment:s,direction:d,turn,gap})
+   }
+  }
+  const best=options.sort((a,b)=>a.turn+a.gap*3-b.turn-b.gap*3)[0]
+  if(best){
+   actor.segment=best.segment;actor.direction=best.direction
+   actor.along=best.direction===1?Math.min(margin,best.segment.length/3):best.segment.length-Math.min(margin,best.segment.length/3)
+   actor.offset=actor.kind==='car'?-actor.direction*Math.min(best.segment.width/4,3):0
+   return
+  }
+ }
+ advanceRoute(actor,dt)
+}
 export class CityTraffic {
  readonly group=new THREE.Group()
  private meshes:Record<string,THREE.InstancedMesh>={}
@@ -77,6 +104,7 @@ export class CityTraffic {
  private materials:THREE.MeshStandardMaterial[]=[]
  private max=64
  private lastRefresh=0
+ private playerCar?:Location
  constructor(){
   const add=(name:string,g:THREE.BufferGeometry,color:number,limit=this.max)=>{
    const mat=new THREE.MeshStandardMaterial({color,roughness:.82});this.materials.push(mat)
@@ -88,7 +116,10 @@ export class CityTraffic {
   add('arm',new THREE.BoxGeometry(.105,.53,.11),0xddd5bd,128)
   add('hair',new THREE.SphereGeometry(.125,7,5,0,Math.PI*2,0,Math.PI*.53),0x38302c)
   add('carbody',new THREE.BoxGeometry(1.78,.66,4.15),0xffffff,32)
-  add('cabin',new THREE.BoxGeometry(1.47,.57,2.12),0x314650,32)
+  const cabin=new THREE.BoxGeometry(1.47,.57,2.12)
+  const pos=cabin.getAttribute('position')
+  for(let i=0;i<pos.count;i++)if(pos.getY(i)>0){pos.setX(i,pos.getX(i)*.85);pos.setZ(i,pos.getZ(i)*.67)}
+  cabin.computeVertexNormals();add('cabin',cabin,0x415b69,32)
   add('wheel',new THREE.CylinderGeometry(.30,.30,.18,10),0x22262b,128)
   add('front',new THREE.BoxGeometry(.40,.15,.07),0xfff0be,64)
   add('rear',new THREE.BoxGeometry(.40,.15,.07),0xf55c50,64)
@@ -96,6 +127,13 @@ export class CityTraffic {
   add('tramWindow',new THREE.BoxGeometry(2.69,.85,10.9),0x324e54,5)
   add('tramStripe',new THREE.BoxGeometry(2.72,.36,12.04),0x3d936a,5)
   add('tramTop',new THREE.BoxGeometry(2.26,.34,10.5),0xb2bdb6,5)
+  add('tramEnd',new THREE.BoxGeometry(2.35,1.02,.07),0x2f4651,10)
+  add('tramDoor',new THREE.BoxGeometry(.035,1.92,.92),0x435763,30)
+  add('tramPost',new THREE.BoxGeometry(.045,1.16,.10),0xd3dad5,60)
+  add('tramBumper',new THREE.BoxGeometry(2.45,.23,.12),0x333e43,10)
+  add('tramLamp',new THREE.BoxGeometry(.24,.16,.08),0xf5e7b9,20)
+  add('tramRoofUnit',new THREE.BoxGeometry(1.5,.34,2.1),0x6f7b7e,5)
+  add('tramPantograph',new THREE.BoxGeometry(.09,.09,1.23),0x4e585d,20)
  }
  receive(features:MapGeoJSONFeature[],position:Location,blocked:(p:Location)=>boolean){
   this.blocker=blocked
@@ -120,6 +158,20 @@ export class CityTraffic {
   }
   this.objects=result
  }
+ setPlayerCar(p:Location|undefined){this.playerCar=p}
+ vehicleBlocks(next:Location,previous:Location){
+  // Use oriented segments through the centre of vehicles, expanded by a margin.
+  // A vehicle that overlaps during a map refresh must be allowed to back away.
+  for(const a of this.objects){
+   if(a.kind==='pedestrian')continue
+   const center=routePoint(a.segment,a.along,a.offset),h=a.segment.heading+(a.direction===-1?180:0),half=a.kind==='tram'?5.6:1.45
+   const start=move(center,h,-half),end=move(center,h,half)
+   const dist=(p:Location)=>{const dx=(end.lng-start.lng)*111195*Math.cos(p.lat*Math.PI/180),dz=(end.lat-start.lat)*111195,x=(p.lng-start.lng)*111195*Math.cos(p.lat*Math.PI/180),z=(p.lat-start.lat)*111195,t=Math.max(0,Math.min(1,(x*dx+z*dz)/(dx*dx+dz*dz||1)));return Math.hypot(x-t*dx,z-t*dz)}
+   const threshold=a.kind==='tram'?2.65:2.05
+   if(dist(next)<threshold&&dist(next)<dist(previous)-.001)return true
+  }
+  return false
+ }
  counts(){return {pedestrians:this.objects.filter(a=>a.kind==='pedestrian').length,cars:this.objects.filter(a=>a.kind==='car').length,trams:this.objects.filter(a=>a.kind==='tram').length}}
  update(p:Location,dt:number){
   if(!this.group.visible)return
@@ -133,9 +185,14 @@ export class CityTraffic {
    counts[name]=i+1
   }
   for(const a of this.objects){
-   advanceRoute(a,dt)
+   const current=routePoint(a.segment,a.along,a.offset),trial=routePoint(a.segment,Math.max(0,Math.min(a.segment.length,a.along+a.speed*dt*a.direction)),a.offset)
+   const ahead=routePoint(a.segment,Math.max(0,Math.min(a.segment.length,a.along+Math.max(2,a.speed)*a.direction*1.1)),a.offset)
+   // Simulated road users slow/stop for a player vehicle or another car nearby.
+   const obstacles=a.kind==='pedestrian'?[]:this.objects.filter(b=>b!==a&&b.kind!=='pedestrian').map(b=>routePoint(b.segment,b.along,b.offset))
+   if(this.playerCar&&a.kind!=='pedestrian')obstacles.push(this.playerCar)
+   if(!obstacles.some(o=>distance(o,ahead)<(a.kind==='tram'?5:3.7)&&distance(o,trial)<distance(o,current)))continueRoute(a,dt,this.segments)
    const pt=routePoint(a.segment,a.along,a.offset)
-   if(distance(p,pt)>125)continue
+   if(distance(p,pt)>125||this.blocker(pt))continue
    const x=(pt.lng-p.lng)*111195*Math.cos(p.lat*Math.PI/180),z=-(pt.lat-p.lat)*111195
    const ang=-(a.segment.heading+(a.direction===-1?180:0))*Math.PI/180
    const local=(dx:number,dz:number)=>({x:x+dx*Math.cos(ang)+dz*Math.sin(ang),z:z-dx*Math.sin(ang)+dz*Math.cos(ang)})
@@ -147,7 +204,16 @@ export class CityTraffic {
    }else if(a.kind==='car'){
     add('carbody',0,.65,0,0,0,auto[a.style]);add('cabin',0,1.19,.25)
     for(const side of [-1,1]){for(const dz of [-1.29,1.29])add('wheel',side*.9,.30,dz,0,Math.PI/2);add('front',side*.58,.68,-2.10);add('rear',side*.58,.68,2.10)}
-   }else {add('tramBody',0,1.52,0);add('tramWindow',0,2.05,0);add('tramStripe',0,.68,0);add('tramTop',0,3.02,0)}
+   }else {
+    add('tramBody',0,1.52,0);add('tramWindow',0,2.05,0);add('tramStripe',0,.68,0);add('tramTop',0,3.02,0)
+    for(const side of [-1,1]){
+     const end=side*6.03;add('tramEnd',0,2.05,end);add('tramBumper',0,.38,end)
+     for(const x of [-.8,.8])add('tramLamp',x,.83,end+side*.05)
+     for(const z of [-4.1,0,4.1])add('tramDoor',side*1.37,1.26,z)
+     for(const z of [-4.8,-3.2,-1.6,1.6,3.2,4.8])add('tramPost',side*1.37,2.05,z)
+    }
+    add('tramRoofUnit',0,3.22,-2);add('tramPantograph',0,3.65,.7,.56);add('tramPantograph',0,3.65,-.35,-.56);add('tramPantograph',0,3.98,.18,0,Math.PI/2)
+   }
   }
   for(const [name,m] of Object.entries(this.meshes)){m.count=counts[name]||0;m.instanceMatrix.needsUpdate=true;if(m.instanceColor)m.instanceColor.needsUpdate=true}
  }

@@ -29,28 +29,28 @@ export function installStreetStyle(map: Map) {
   for (const [prefix,bridge,before] of [['street',false,beforeRoad],['bridge',true,beforeBridge]] as const) {
     const base=filter(drivable,bridge)
     // Distinct layers avoid double curbs in the middle of intersecting roads.
-    add('city-'+prefix+'-outer',base,'#898d82',roadWidth(5.4),before)
-    add('city-'+prefix+'-sidewalk',base,'#d6cdb9',roadWidth(4.9),before)
-    add('city-'+prefix+'-curb',base,'#ededdf',roadWidth(0.42),before)
-    add('city-'+prefix+'-asphalt',base,'#59666a',roadWidth(0),before)
-    add('city-'+prefix+'-centerline',filter(major,bridge),'#e1d8bb',0.12,before,{'line-dasharray':[22,22],'line-opacity':0.88})
+    add('city-'+prefix+'-outer',base,'#92928c',roadWidth(5.4),before)
+    add('city-'+prefix+'-sidewalk',base,'#c0b9ab',roadWidth(4.9),before)
+    add('city-'+prefix+'-curb',base,'#b4b4ad',roadWidth(0.42),before)
+    add('city-'+prefix+'-asphalt',base,'#46494b',roadWidth(0),before)
+    add('city-'+prefix+'-centerline',filter(major,bridge),'#eee9d8',0.12,before,{'line-dasharray':[22,22],'line-opacity':0.88})
     add('city-'+prefix+'-path-edge',filter(pedestrian,bridge),'#a5a290',['+',pathWidth,0.35],before)
-    add('city-'+prefix+'-path',filter(pedestrian,bridge),'#e8d9b9',pathWidth,before)
+    add('city-'+prefix+'-path',filter(pedestrian,bridge),'#b9b2a6',pathWidth,before)
     // Only draw paired rails for features identified as tram/light rail in source data.
     for(const side of [-1,1]) {
       add('city-'+prefix+'-rail-'+(side===-1?'l':'r'),filter(tram,bridge),'#363c3e',0.11,before,{'line-offset':toPixels(side*0.65)})
     }
   }
-  if(map.getLayer('background')) map.setPaintProperty('background','background-color','#c9c7b7')
-  if(map.getLayer('water')) map.setPaintProperty('water','fill-color','#5da3bc')
-  if(map.getLayer('park')) {map.setPaintProperty('park','fill-color','#91bb78');map.setPaintProperty('park','fill-opacity',1)}
-  for(const id of ['landcover_grass','landcover_wood']) if(map.getLayer(id)) {map.setPaintProperty(id,'fill-color',id.endsWith('wood')?'#729765':'#a4c88b');map.setPaintProperty(id,'fill-opacity',0.9)}
+  if(map.getLayer('background')) map.setPaintProperty('background','background-color','#bcb9b0')
+  if(map.getLayer('water')) map.setPaintProperty('water','fill-color','#537f8d')
+  if(map.getLayer('park')) {map.setPaintProperty('park','fill-color','#7e9870');map.setPaintProperty('park','fill-opacity',1)}
+  for(const id of ['landcover_grass','landcover_wood']) if(map.getLayer(id)) {map.setPaintProperty(id,'fill-color',id.endsWith('wood')?'#729765':'#8ca478');map.setPaintProperty(id,'fill-opacity',0.9)}
   if(map.getLayer('road_area_pattern')) {map.setPaintProperty('road_area_pattern','fill-pattern',null);map.setPaintProperty('road_area_pattern','fill-color','#e1d3b9')}
   if(map.getLayer('building-3d')){
     map.setPaintProperty('building-3d','fill-extrusion-opacity',1)
     map.setPaintProperty('building-3d','fill-extrusion-height',['max',['to-number',['get','render_height'],8],3])
     map.setPaintProperty('building-3d','fill-extrusion-base',['to-number',['get','render_min_height'],0])
-    map.setPaintProperty('building-3d','fill-extrusion-color',['to-color',['get','colour'],['interpolate',['linear'],['to-number',['get','render_height'],8],3,['to-color','#b6a28c'],12,['to-color','#d7c1a5'],28,['to-color','#b6b7a9'],60,['to-color','#8d9eaa'],150,['to-color','#b5d0d8']]])
+    map.setPaintProperty('building-3d','fill-extrusion-color',['to-color',['get','colour'],['interpolate',['linear'],['to-number',['get','render_height'],8],3,['to-color','#baa58f'],12,['to-color','#c3b5a5'],28,['to-color','#a9aaa4'],60,['to-color','#8e9ca3'],150,['to-color','#aebfc7']]])
     map.setPaintProperty('building-3d','fill-extrusion-vertical-gradient',true)
   }
   // Visible transit stops from the actual POI layer, not invented routes.

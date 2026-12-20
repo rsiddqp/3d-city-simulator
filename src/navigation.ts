@@ -95,7 +95,7 @@ export class NavigationMap {
     }
     return [...labels].sort((a,b)=>a[1].meters-b[1].meters).slice(0,5).map(([name,{point}])=>({type:'Feature' as const,properties:{name},geometry:{type:'Point' as const,coordinates:[point.lng,point.lat]}}))
   }
-  draw(p:Location, heading:number,places:Landmark[],target?:Landmark,trail:Location[]=[]){
+  draw(p:Location, heading:number,places:Landmark[],target?:Landmark,trail:Location[]=[],parkedCar?:Location){
     const ctx=this.ctx;if(!ctx)return
     const size=this.canvas.width, scale=size/(radius*2), mid=size/2
     if(!this.anchor || distance(p,this.anchor)>40)this.refresh(p)
@@ -117,6 +117,7 @@ export class NavigationMap {
     }
     if(trail.length>1){ctx.beginPath();path(trail.map(x=>[x.lng,x.lat]),false);ctx.strokeStyle='#8fe2bc91';ctx.lineWidth=2;ctx.setLineDash([3,5]);ctx.stroke();ctx.setLineDash([])}
     for(const place of places){const [x,y]=xy([place.location.lng,place.location.lat]);ctx.fillStyle='category' in place?categories[(place as Place).category].color:'#68c6aa';ctx.beginPath();ctx.arc(x,y,3.0*size/200,0,Math.PI*2);ctx.fill()}
+    if(parkedCar){const [x,y]=xy([parkedCar.lng,parkedCar.lat]);ctx.fillStyle='#80b9df';ctx.strokeStyle='#153948';ctx.lineWidth=2;ctx.beginPath();ctx.roundRect(x-5,y-7,10,14,3);ctx.fill();ctx.stroke()}
     if(target){
       let [x,y]=xy([target.location.lng,target.location.lat])
       const d=Math.hypot(x-mid,y-mid), max=mid-12

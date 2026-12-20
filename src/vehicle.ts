@@ -1,0 +1,62 @@
+import * as THREE from 'three'
+import type { VehicleState } from './driving'
+import type { Location } from './geo'
+export class PlayerVehicle {
+ readonly group=new THREE.Group()
+ private wheels:THREE.Group[]=[]
+ private steeringWheels:THREE.Group[]=[]
+ private brakeLights:THREE.MeshStandardMaterial
+ private wheelSpin=0
+ constructor(){
+  const standard=(color:number,roughness=.62,metalness=.12)=>new THREE.MeshStandardMaterial({color,roughness,metalness})
+  const paint=standard(0x305b77,.29,.42),trim=standard(0x202628,.64),glass=standard(0x253d4b,.23,.25),rubber=standard(0x1c1e21,.91),alloy=standard(0xb6bdc2,.32,.56),white=standard(0xe7e7db)
+  const head=new THREE.MeshStandardMaterial({color:0xfff7df,emissive:0xffebc2,emissiveIntensity:.33})
+  this.brakeLights=new THREE.MeshStandardMaterial({color:0xc92831,emissive:0xc92831,emissiveIntensity:.4})
+  const box=(w:number,h:number,d:number,x:number,y:number,z:number,mat:THREE.Material,parent=this.group)=>{
+   const mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);mesh.position.set(x,y,z);parent.add(mesh);return mesh
+  }
+  // Beveled silhouette with a tapered cabin and separately modeled glazing.
+  const profile=(bottomW:number,topW:number,bottomD:number,topD:number,height:number,y:number,z:number,material:THREE.Material)=>{
+   const g=new THREE.BufferGeometry()
+   const a=bottomW/2,b=topW/2,c=bottomD/2,d=topD/2
+   g.setAttribute('position',new THREE.Float32BufferAttribute([-a,0,-c,a,0,-c,a,0,c,-a,0,c,-b,height,-d,b,height,-d,b,height,d,-b,height,d],3))
+   g.setIndex([0,1,2,0,2,3,4,6,5,4,7,6,0,5,1,0,4,5,1,6,2,1,5,6,2,7,3,2,6,7,3,4,0,3,7,4]);g.computeVertexNormals()
+   const mesh=new THREE.Mesh(g,material);mesh.position.set(0,y,z);this.group.add(mesh);return mesh
+  }
+  profile(1.80,1.72,4.20,4.02,.52,.36,0,paint)
+  box(1.69,.18,1.42,0,.89,-1.25,paint);box(1.70,.14,.82,0,.88,1.56,paint)
+  profile(1.56,1.24,2.50,1.62,.62,.86,.12,glass)
+  box(1.27,.075,1.68,0,1.49,.12,paint)
+  for(const side of [-1,1]){
+   box(.08,.23,3.03,side*.88,.46,0,trim)
+   box(.08,.54,.065,side*.72,1.14,.24,paint)
+   box(.13,.055,.24,side*.90,.85,.52,alloy)
+   box(.22,.13,.23,side*.95,1.05,-.83,paint)
+   box(.40,.15,.045,side*.58,.69,-2.105,head)
+   box(.38,.16,.045,side*.58,.70,2.105,this.brakeLights)
+   for(const z of [-1.30,1.30]){
+    const hub=new THREE.Group();hub.position.set(side*.91,.33,z);this.group.add(hub)
+    const wheel=new THREE.Group();hub.add(wheel);this.wheels.push(wheel);if(z<0)this.steeringWheels.push(hub)
+    const tire=new THREE.Mesh(new THREE.CylinderGeometry(.33,.33,.23,20),rubber);tire.rotation.z=Math.PI/2;wheel.add(tire)
+    const metal=new THREE.Mesh(new THREE.CylinderGeometry(.19,.19,.235,10),alloy);metal.rotation.z=Math.PI/2;wheel.add(metal)
+    for(let i=0;i<5;i++){const spoke=box(.244,.037,.14,0,0,0,trim,wheel);spoke.rotation.x=i*Math.PI/5}
+   }
+  }
+  box(1.60,.15,.095,0,.46,-2.1,trim);box(1.6,.13,.095,0,.46,2.1,trim)
+  box(.76,.21,.045,0,.65,-2.115,trim);box(.29,.11,.035,0,.53,2.16,white)
+  // Soft contact shadow anchors the car to the road without a costly shadow pass.
+  const canvas=document.createElement('canvas');canvas.width=canvas.height=64
+  const ctx=canvas.getContext('2d')!;const grad=ctx.createRadialGradient(32,32,5,32,32,32);grad.addColorStop(0,'rgba(0,0,0,.48)');grad.addColorStop(1,'rgba(0,0,0,0)');ctx.fillStyle=grad;ctx.fillRect(0,0,64,64)
+  const shadow=new THREE.Mesh(new THREE.PlaneGeometry(2.9,5.5),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(canvas),transparent:true,depthWrite:false}));shadow.rotation.x=-Math.PI/2;shadow.position.y=-.11;this.group.add(shadow)
+  this.group.visible=false
+ }
+ update(car:VehicleState|undefined,position:Location,dt:number,braking:boolean){
+  this.group.visible=!!car;if(!car)return
+  this.group.position.set((car.position.lng-position.lng)*111195*Math.cos(position.lat*Math.PI/180),-.07,-(car.position.lat-position.lat)*111195)
+  this.group.rotation.y=-car.heading*Math.PI/180
+  this.wheelSpin-=car.speed*dt/.33
+  for(const w of this.wheels)w.rotation.x=this.wheelSpin
+  for(const h of this.steeringWheels)h.rotation.y=-car.steering*.50
+  this.brakeLights.emissiveIntensity=braking?2.1:.35
+ }
+}

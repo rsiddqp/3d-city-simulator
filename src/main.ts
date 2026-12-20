@@ -9,12 +9,15 @@ import { NavigationMap, bearing } from './navigation'
 import { categories,mergePlaces,nearbyPlaces,osmPlaces,loadBusinessSnapshot,type Place,type Category } from './places'
 import { getFootfall,nearestReading,crowdDensity,type Footfall } from './footfall'
 import { loadRoadProfile,nearestRoadReading,carDensity } from './road-profile'
+import { streetSegments,type StreetSegment } from './traffic'
+import { canFitCar,parkNear,stepDrive,exitPosition,type VehicleState } from './driving'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 let map: maplibregl.Map
 let avatar: AvatarLayer
 let position: Location = {...START}, cameraHeading = START_HEADING, playerHeading = START_HEADING, walked = 0
-let ready = false, overview = false, wideView = false, wiki = starterPlaces(START)
+let roads:StreetSegment[]=[],car:VehicleState|undefined,driving=false,driven=0,lastImpact=0
+let ready = false, overview = false, wideView = true, wiki = starterPlaces(START)
 let navigation: NavigationMap | undefined, lastNavData=0
 let target: Landmark | undefined
 let allPlaces:Place[]=[],mappedPlaces:Place[]=[],businessPlaces:Place[]=[]
@@ -29,6 +32,7 @@ let lastStreetLabels=0
 let trail:Location[]=[{...START}]
 let wikiAt: Location | undefined, lastWiki = 0, loadingWiki = false, activeWiki: AbortController | undefined
 let lastHud = 0, lastBuildings = 0, buildings: MapGeoJSONFeature[] = []
+let footprints:{poly:number[][][];minX:number;maxX:number;minY:number;maxY:number}[]=[]
 let lastFrame = performance.now(), toastTimer: number | undefined
 const pressed = new Set<string>()
 const seen = new Set<string>()
@@ -48,10 +52,10 @@ const fatal = (message: string) => {
 const point = () => new maplibregl.LngLat(position.lng, position.lat)
 const follow = () => {
   if(!ready||overview)return
-  const ahead=move(position,cameraHeading,wideView?11:7)
+  const ahead=move(position,cameraHeading,driving?(wideView?18:11):wideView?11:7)
   // Position the camera physically behind the avatar instead of just tilting a map.
-  let behind=move(position,cameraHeading+180,wideView?20:9.5)
-  let elevation=wideView?11:4.8
+  let behind=move(position,cameraHeading+180,driving?(wideView?24:11.5):wideView?20:9.5)
+  let elevation=driving?(wideView?14:5.7):wideView?11:4.8
   if(blockAt(behind)){
     behind=move(position,cameraHeading+180,wideView?12:5.5)
     elevation=wideView?14:6.7
@@ -62,29 +66,36 @@ const follow = () => {
   }
   const camera=map.calculateCameraOptionsFromTo(
     new maplibregl.LngLat(behind.lng,behind.lat),elevation,
-    new maplibregl.LngLat(ahead.lng,ahead.lat),wideView?0.5:1.1
+    new maplibregl.LngLat(ahead.lng,ahead.lat),driving?1.0:wideView?0.5:1.1
   )
   map.jumpTo(camera)
 }
 function blockAt(p: Location) {
   if (!inBounds(p)) return true
-  return buildings.some(feature=>{
-    const g=feature.geometry
-    if (g.type==='Polygon') return inPolygon(p,g.coordinates)
-    if (g.type==='MultiPolygon') return g.coordinates.some(poly=>inPolygon(p,poly))
-    return false
-  })
+  return footprints.some(f=>p.lng>=f.minX&&p.lng<=f.maxX&&p.lat>=f.minY&&p.lat<=f.maxY&&inPolygon(p,f.poly))
 }
 function loadBuildings() {
   if(!ready || !map.getSource('openmaptiles'))return
-  try { buildings=map.querySourceFeatures('openmaptiles',{sourceLayer:'building'}).filter(f=>f.properties?.hide_3d!==true) } catch {}
+  try {
+    buildings=map.querySourceFeatures('openmaptiles',{sourceLayer:'building'}).filter(f=>f.properties?.hide_3d!==true)
+    footprints=[]
+    for(const f of buildings){
+      if(Number(f.properties?.render_min_height)>2.5)continue
+      const g=f.geometry,polys=g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[]
+      for(const poly of polys){
+        if(!poly[0]?.length)continue
+        const xs=poly[0].map(c=>c[0]),ys=poly[0].map(c=>c[1])
+        footprints.push({poly,minX:Math.min(...xs),maxX:Math.max(...xs),minY:Math.min(...ys),maxY:Math.max(...ys)})
+      }
+    }
+  } catch {}
   if(navigation&&(lastNavData===0||performance.now()-lastNavData>2200)){
     lastNavData=performance.now();navigation.refresh(position);if(frontageCache.size>2500)frontageCache.clear()
     try{
       const pois=map.querySourceFeatures('openmaptiles',{sourceLayer:'poi'})
       avatar.setFurniture(pois);avatar.setFacades(buildings);mappedPlaces=osmPlaces(pois)
-      allPlaces=mergePlaces(mappedPlaces,businessPlaces.filter(p=>distance(p.location,position)<1100))
-      avatar.setTraffic(map.querySourceFeatures('openmaptiles',{sourceLayer:'transportation'}),blockAt);avatar.setCarDensity(carDensity(nearestRoadReading(roadProfile,position)))
+      allPlaces=mergePlaces(mappedPlaces,businessPlaces.filter(p=>distance(p.location,position)<1100));avatar.setStorefronts(allPlaces,buildings)
+      const transport=map.querySourceFeatures('openmaptiles',{sourceLayer:'transportation'});roads=streetSegments(transport,position);if(!car&&!driving)car=parkNear(position,roads,blockAt,cameraHeading);avatar.setTraffic(transport,blockAt);avatar.setCarDensity(carDensity(nearestRoadReading(roadProfile,position)))
       renderPlaces(true);updatePlaceMap()
     }catch{}
   }
@@ -156,7 +167,7 @@ function updateWorldSigns(){
   const options=nearbyPlaces(allPlaces,position,'all','',150).filter(p=>p.meters>4).slice(0,100)
   const candidates=options.map(p=>({p,xy:map.project(placeFrontage(p)),angle:Math.abs((bearing(position,placeFrontage(p))-cameraHeading+540)%360-180)})).filter(x=>x.angle<82&&x.xy.x>35&&x.xy.x<width-35&&x.xy.y>height*.16&&x.xy.y<height*.84)
   const chosen:{p:Place;xy:{x:number;y:number}}[]=[]
-  const panels=[$('location-panel'),$('wiki-panel'),$('minimap-btn'),$('activity-pill')].filter(x=>x&&!x.hidden).map(x=>x.getBoundingClientRect())
+  const panels=[$('location-panel'),$('wiki-panel'),$('minimap-btn'),$('activity-pill'),$('drive-panel'),$('car-btn')].filter(x=>x&&!x.hidden).map(x=>x.getBoundingClientRect())
   for(const {p,xy} of candidates){
     if(chosen.length>=(width<650?5:9))break
     if(panels.some(r=>xy.x>r.left-40&&xy.x<r.right+40&&xy.y>r.top-5&&xy.y<r.bottom+30))continue
@@ -274,12 +285,12 @@ async function refreshWiki(force=false) {
 }
 function updateHud() {
   $('coordinates').textContent=Math.abs(position.lat).toFixed(5)+'° S · '+position.lng.toFixed(5)+'° E'
-  $('distance').textContent=formatDistance(walked)
+  $('distance').textContent=formatDistance(driving?driven:walked);$('distance-label').textContent=driving?'driven':'walked'
   $('heading').textContent=cardinal(cameraHeading)+' · '+Math.round(cameraHeading%360)+'°'
   $('compass-arrow').style.transform='rotate('+(-cameraHeading)+'deg)'
   renderWiki();renderPlaces();if(activeTab==='activity'||performance.now()%1000<320)renderActivity()
   $('local-time').textContent=new Intl.DateTimeFormat('en-AU',{timeZone:'Australia/Melbourne',hour:'2-digit',minute:'2-digit'}).format(new Date())+' local'
-  $('city-speed').textContent=pressed.has('shift')?'Running':'On foot'
+  $('city-speed').textContent=driving?'Driving':pressed.has('shift')?'Running':'On foot';updateVehicleHud()
   const street=navigation?.street(position)
   $('street-context').textContent=street?'Nearest street: '+street:'Walk toward a named street'
   if(navigation&&performance.now()-lastStreetLabels>800){
@@ -289,7 +300,7 @@ function updateHud() {
   }
   const last=trail[trail.length-1]
   if(!last||distance(last,position)>=5){trail.push({...position});if(trail.length>120)trail.shift()}
-  navigation?.draw(position,cameraHeading,[...wiki.places,...nearbyPlaces(allPlaces,position,'all','',150).slice(0,32)],target,trail)
+  navigation?.draw(position,cameraHeading,[...wiki.places,...nearbyPlaces(allPlaces,position,'all','',150).slice(0,32)],target,trail,driving?undefined:car?.position)
   const guide=$('navigation-guide');guide.hidden=!target
   if(target){
     const d=distance(position,target.location), heading=bearing(position,target.location)
@@ -298,14 +309,69 @@ function updateHud() {
     $('guide-arrow').style.transform='rotate('+((heading-cameraHeading+360)%360)+'deg)'
   }
 }
+let vehicleUiState=''
+function updateVehicleHud(){
+  const state=[driving,overview,ready,!!car&&distance(position,car.position)<=18].join('|')
+  if(state!==vehicleUiState){vehicleUiState=state;
+  $('app').classList.toggle('driving',driving)
+  $('drive-panel').hidden=!driving||overview
+  $('car-btn').hidden=overview||!ready
+  $('car-btn').innerHTML=driving?'▰ <span>Exit car</span>':car&&distance(position,car.position)<=18?'▰ <span>Enter car</span>':'▰ <span>Find car</span>'
+  $('car-btn').setAttribute('aria-label',driving?'Exit car':car&&distance(position,car.position)<=18?'Enter car':'Find car')
+  $('walk-controls').hidden=driving;$('drive-controls').hidden=!driving
+  const runButton=document.querySelector<HTMLButtonElement>('[data-key="shift"]')
+  if(runButton){runButton.textContent=driving?'BRAKE':'RUN';runButton.setAttribute('aria-label',driving?'Brake':'Run')}
+  }
+  if(car&&driving){
+    const speed=Math.round(Math.abs(car.speed)*3.6)
+    $('speed-value').textContent=String(speed);$('gear-value').textContent=car.speed<-.2?'R':car.speed>.2?'D':'N'
+    $('speed-fill').style.width=Math.min(100,speed/55*100)+'%'
+  }
+}
+function toggleCar(){
+  if(!ready||overview)return
+  if(driving&&car){
+    if(Math.abs(car.speed)>.4){notice('Stop the car before exiting');return}
+    const out=exitPosition(car,blockAt,roads)
+    if(!out){notice('No clear space to exit here. Move to a wider street.');return}
+    driving=false;position=out;playerHeading=car.heading;cameraHeading=car.heading;pressed.clear()
+    notice('On foot · your car is parked nearby')
+  }else{
+    if(!car||distance(position,car.position)>18){
+      car=parkNear(position,roads,blockAt,cameraHeading)
+      if(!car){notice('No suitable road nearby. Walk toward a street and try again.');return}
+      avatar.setVehicle(car,false,0,false)
+      if(distance(position,car.position)>18){notice('Car located '+formatDistance(distance(position,car.position))+' away · approach the blue car');updateVehicleHud();return}
+    }
+    driving=true;wideView=false;$('camera-btn').innerHTML='◉ <span>Close</span>';position={...car.position};cameraHeading=car.heading;playerHeading=car.heading;pressed.clear()
+    notice('Driving · WASD to steer, Space or Shift to brake')
+  }
+  avatar.update(position,playerHeading,false,false,0);avatar.setVehicle(car,driving,0,false);updateVehicleHud();follow();updateHud()
+}
 function frame(now: number) {
-  const dt=Math.min(0.05,(now-lastFrame)/1000);lastFrame=now
+  const dt=Math.min(0.16,Math.max(0,(now-lastFrame)/1000));lastFrame=now
   if(ready && !overview && !$<HTMLDialogElement>('help').open) {
     const turn=(pressed.has('e')?1:0)-(pressed.has('q')?1:0)
     const f=(pressed.has('w')?1:0)-(pressed.has('s')?1:0)
     const r=(pressed.has('d')?1:0)-(pressed.has('a')?1:0)
     const running=pressed.has('shift')
     let moved=false
+    if(driving&&car){
+      const prior=car.position
+      const braking=pressed.has(' ')||running
+      let next=stepDrive(car,{throttle:f,steering:r,brake:braking},Math.min(dt,.04),(p,h)=>canFitCar(p,h,roads,blockAt)&&!avatar.vehicleBlocks(p,prior))
+      for(let remaining=dt-.04;remaining>0&&!next.hit;remaining-=.04)next=stepDrive(next,{throttle:f,steering:r,brake:braking},Math.min(remaining,.04),(p,h)=>canFitCar(p,h,roads,blockAt)&&!avatar.vehicleBlocks(p,prior))
+      if(next.hit&&now-lastImpact>1300){lastImpact=now;notice('Road edge or traffic ahead · stop or reverse')}
+      car=next;position=car.position;driven+=distance(prior,position)
+      playerHeading=car.heading
+      // Keep the chase camera behind the car, with a small, smooth heading lag.
+      const error=(car.heading-cameraHeading+540)%360-180
+      cameraHeading=(cameraHeading+error*Math.min(1,dt*7)+360)%360
+      moved=distance(prior,position)>.0001
+      avatar.update(position,playerHeading,false,false,dt);avatar.setVehicle(car,true,dt,braking)
+      if(moved||Math.abs(error)>.05)follow()
+      updateVehicleHud()
+    }else{
     if(turn)cameraHeading=(cameraHeading+turn*100*dt+360)%360
     if(f||r) {
       playerHeading=direction(f,r,cameraHeading)
@@ -320,8 +386,9 @@ function frame(now: number) {
         if(allowed && distance(position,allowed)>0.0001){walked+=distance(position,allowed);position=allowed;moved=true}
       }
     }
-    avatar.update(position,playerHeading,moved,running,dt)
+    avatar.update(position,playerHeading,moved,running,dt);avatar.setVehicle(car,false,dt,false)
     if(turn||moved)follow()
+    }
     if(now-lastSignUpdate>100){lastSignUpdate=now;updateWorldSigns()}
     if(now-lastBuildings>1600){lastBuildings=now;loadBuildings()}
     if(now-lastHud>300){lastHud=now;updateHud();void refreshWiki();void refreshFootfall();updateWikiMarkers()}
@@ -330,7 +397,7 @@ function frame(now: number) {
 }
 function setOverview(value: boolean) {
   if(!ready)return
-  overview=value;$('world-signs').hidden=value;$('interact-place').hidden=value;pressed.clear();$('map-tip').hidden=!value;$('minimap-btn').hidden=value
+  overview=value;if(car)car.speed=0;updateVehicleHud();$('world-signs').hidden=value;$('interact-place').hidden=value;pressed.clear();$('map-tip').hidden=!value;$('minimap-btn').hidden=value
   setStreetDetail(map,!value);avatar.setWorldDetail(!value);map.setLayoutProperty('city-places','visibility',value?'visible':'none');updatePlaceMap()
   $('camera-btn').hidden=value
   $('toggle-view').innerHTML=value?'↙ <span>Walk</span>':'⌗ <span>Map</span>'
@@ -339,24 +406,25 @@ function setOverview(value: boolean) {
     map.dragPan.enable();map.scrollZoom.enable();map.touchZoomRotate.enable()
     map.easeTo({center:point(),pitch:0,zoom:15.7,bearing:0,duration:500})
   } else {
-    map.stop();map.dragPan.disable();map.scrollZoom.disable();map.touchZoomRotate.disable();follow()
+    map.stop();map.dragPan.disable();map.scrollZoom.disable();map.touchZoomRotate.disable();avatar.setVehicle(car,driving,0,false);follow()
   }
 }
 function reset() {
-  position={...START};walked=0;cameraHeading=START_HEADING;playerHeading=START_HEADING;trail=[{...START}];target=undefined;pressed.clear()
+  position={...START};walked=0;driven=0;driving=false;car=undefined;cameraHeading=START_HEADING;playerHeading=START_HEADING;trail=[{...START}];target=undefined;pressed.clear()
   if(overview)setOverview(false)
-  if(ready){avatar.update(position,START_HEADING,false,false,0);follow();loadBuildings()}
+  if(ready){avatar.update(position,START_HEADING,false,false,0);avatar.setVehicle(undefined,false,0,false);follow();loadBuildings()}
   wikiAt=undefined;lastWiki=0;footAt=undefined;updateHud();void refreshWiki(true);void refreshFootfall(true)
   notice('Returned to Flinders Street / Federation Square')
 }
-function switchCamera(){wideView=!wideView;$('camera-btn').innerHTML=wideView?'◉ <span>Wide</span>':'◉ <span>Close</span>';notice(wideView?'Wide walking camera':'Close walking camera');follow()}
+function switchCamera(){wideView=!wideView;$('camera-btn').innerHTML=wideView?'◉ <span>Wide</span>':'◉ <span>Close</span>';notice(wideView?'Wide camera':'Close camera');follow()}
 function installControls() {
   window.addEventListener('keydown',e=>{
     if(e.target instanceof HTMLElement && (e.target.closest('input,select,textarea')||e.target.isContentEditable||(e.target.closest('button,a,dialog')&&[' ','Enter'].includes(e.key))))return
     const key=keyAlias[e.key.toLowerCase()]||e.key.toLowerCase()
-    if(['w','a','s','d','q','e','shift','m','c','f'].includes(key)){
+    if(['w','a','s','d','q','e','shift','m','c','f','g',' '].includes(key)){
       if($<HTMLDialogElement>('help').open)return
       e.preventDefault()
+      if(key==='g'){if(!e.repeat)toggleCar();return}
       if(key==='f'){if(!e.repeat&&!overview){const p=visibleSigns[0]||nearbyPlaces(allPlaces,position,'all','',60)[0];if(p)showPlace(p);else notice('Walk closer to a place')}return}
       if(key==='m'){if(!e.repeat)setOverview(!overview);return}
       if(key==='c'){if(!e.repeat&&!overview)switchCamera();return}
@@ -375,7 +443,7 @@ function installControls() {
   }
   let drag: {id:number;x:number}|undefined
   $('map').addEventListener('pointerdown',e=>{
-    if(overview||!ready||e.button!==0||e.target instanceof Element&&e.target.closest('.maplibregl-ctrl'))return
+    if(overview||driving||!ready||e.button!==0||e.target instanceof Element&&e.target.closest('.maplibregl-ctrl'))return
     drag={id:e.pointerId,x:e.clientX};$('map').setPointerCapture(e.pointerId)
   })
   $('map').addEventListener('pointermove',e=>{
@@ -387,6 +455,7 @@ function installControls() {
   $('toggle-view').addEventListener('click',()=>setOverview(!overview))
   $('minimap-btn').addEventListener('click',()=>setOverview(true))
   $('camera-btn').addEventListener('click',switchCamera)
+  $('car-btn').addEventListener('click',toggleCar)
   $('clear-guide').addEventListener('click',()=>{target=undefined;updateWikiMarkers();updateHud();renderWiki(true);renderPlaces(true)})
   $('reset-btn').addEventListener('click',reset)
   $('refresh-wiki').addEventListener('click',()=>void refreshWiki(true))
@@ -395,7 +464,7 @@ function installControls() {
   $('activity-pill').addEventListener('click',()=>setTab('activity'))
   $('place-search').addEventListener('input',()=>{selectedPlace=undefined;renderPlaces(true);updatePlaceMap()})
   $('place-filter').addEventListener('change',()=>{selectedPlace=undefined;renderPlaces(true);updatePlaceMap()})
-  $('help-btn').addEventListener('click',()=>{pressed.clear();$<HTMLDialogElement>('help').showModal()})
+  $('help-btn').addEventListener('click',()=>{pressed.clear();if(car)car.speed=0;$<HTMLDialogElement>('help').showModal()})
   $('retry-btn').addEventListener('click',()=>location.reload())
 }
 async function initialize() {
@@ -428,7 +497,8 @@ async function initialize() {
   map.on('load',()=>{
     clearTimeout(timeout);$('fatal').hidden=true
     try {installStreetStyle(map);setStreetDetail(map,true)}catch(error){console.warn('Street detail could not be installed',error)}
-    map.setLight({anchor:'viewport',color:'#fff6e3',intensity:0.5,position:[1.5,205,42]})
+    map.setLight({anchor:'map',color:'#fff7e8',intensity:0.58,position:[1.5,205,42]})
+    map.setSky({'sky-color':'#92bedc','horizon-color':'#d5e6ed','fog-color':'#d4e0e4','sky-horizon-blend':.72,'horizon-fog-blend':.48,'fog-ground-blend':.08,'atmosphere-blend':.5})
     map.addSource('city-places',{type:'geojson',data:{type:'FeatureCollection',features:[]}})
     map.addLayer({id:'city-places',type:'circle',source:'city-places',layout:{visibility:'none'},paint:{'circle-radius':5,'circle-color':['get','color'],'circle-stroke-color':'#172e34','circle-stroke-width':1.6,'circle-opacity':0.95}})
     map.addSource('wiki-places',{type:'geojson',data:{type:'FeatureCollection',features:[]}})
@@ -438,8 +508,8 @@ async function initialize() {
       paint:{'text-color':'#eff7ec','text-halo-color':'#244b43','text-halo-width':2}})
     avatar=new AvatarLayer(position);map.addLayer(avatar);avatar.update(position,playerHeading,false,false,0)
     navigation=new NavigationMap(map,$<HTMLCanvasElement>('mini-map'))
-    ready=true;status('City ready','ready');setTab('places')
-    void loadBusinessSnapshot().then(data=>{businessPlaces=data;allPlaces=mergePlaces(mappedPlaces,data.filter(p=>distance(p.location,position)<1100));renderPlaces(true);updateWorldSigns();updatePlaceMap()})
+    ready=true;status('City ready','ready');$('camera-btn').innerHTML='◉ <span>Wide</span>';setTab('places')
+    void loadBusinessSnapshot().then(data=>{businessPlaces=data;allPlaces=mergePlaces(mappedPlaces,data.filter(p=>distance(p.location,position)<1100));avatar.setStorefronts(allPlaces,buildings);renderPlaces(true);updateWorldSigns();updatePlaceMap()})
     void refreshFootfall(true)
     void loadRoadProfile().then(data=>{roadProfile=data;avatar.setCarDensity(carDensity(nearestRoadReading(data,position)));renderActivity()})
     follow();loadBuildings();updateWikiMarkers();updateHud();void refreshWiki(true)
@@ -453,8 +523,8 @@ async function initialize() {
     if(hit){const place=allPlaces.find(p=>p.id===hit.properties?.id);if(place){showPlace(place);return}}
     const candidate={lng:event.lngLat.lng,lat:event.lngLat.lat}
     if(blockAt(candidate)){notice('Choose a street or open space');return}
-    activeWiki?.abort();position=candidate;selectedPlace=undefined;footAt=undefined;trail=[{...position}];wikiAt=undefined;lastWiki=0
-    setOverview(false);avatar.update(position,playerHeading,false,false,0);follow();updateHud();void refreshWiki(true)
+    activeWiki?.abort();driving=false;if(car)car.speed=0;position=candidate;selectedPlace=undefined;footAt=undefined;trail=[{...position}];wikiAt=undefined;lastWiki=0
+    setOverview(false);avatar.update(position,playerHeading,false,false,0);avatar.setVehicle(car,false,0,false);follow();updateHud();void refreshWiki(true)
   })
 }
 void initialize()

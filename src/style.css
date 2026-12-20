@@ -39,3 +39,17 @@
 .interact-place{position:absolute;z-index:3;bottom:91px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:9px;max-width:min(315px,42%);text-align:left;padding:8px 11px;border-color:#9de9bb65}.interact-place span{min-width:0}.interact-place small{display:block;color:var(--mint);font-size:8px;font-weight:700;letter-spacing:1.2px}.interact-place strong{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px;max-width:250px}.interact-place kbd{font-size:12px}.activity-pill{top:326px}
 @media(max-width:650px){.interact-place{bottom:170px;max-width:calc(100% - 150px);left:auto;right:10px;transform:none;padding:7px}.interact-place strong{max-width:170px;font-size:10px}.activity-pill{top:232px}}
 .historical-traffic{padding:11px 13px;background:#ffffff06;display:grid;gap:4px}.historical-traffic b{font-size:11px;color:#efc88e}.historical-traffic strong{font-size:12px;color:#e9f2ef}.historical-traffic small{color:#aebfbe;font-size:10px}.historical-traffic a{font-size:10px;color:var(--mint);text-decoration:none}
+/* Vehicle mode uses the same location-aware city guide. */
+.car-btn{background:#193c46;border-color:#83b8d270;color:#d7edf7}
+.driving .car-btn{background:#d5e8ef;color:#17313d;border-color:#a1cbdc}
+.drive-panel{position:absolute;right:20px;bottom:87px;z-index:3;padding:12px 16px;width:157px;background:#101b23e8;border-color:#b2d5e240;pointer-events:none}
+.speed-line{display:flex;align-items:baseline;gap:5px;font-variant-numeric:tabular-nums}
+.speed-line strong{font-size:39px;line-height:1;letter-spacing:-2px;color:#fff}
+.speed-line span{font-size:11px;color:#bacdd3}.speed-line b{margin-left:auto;font-size:18px;color:#acd9ef}
+.speed-track{height:4px;background:#ffffff26;overflow:hidden;border-radius:9px;margin:9px 0 5px}
+.speed-track i{display:block;background:#8cc6df;width:0%;height:100%;border-radius:9px}
+.drive-panel small{font-size:9px;color:#a5bbbf}
+.driving .wiki-panel{max-height:calc(100% - 320px)}
+.driving .interact-place{max-width:32%}
+@media(max-width:850px){#walk-controls,#drive-controls{gap:4px}.controls span{font-size:9px}.controls kbd{padding:3px 4px;font-size:9px}}
+@media(max-width:650px){.drive-panel{bottom:170px;right:10px;width:111px;padding:8px 10px}.speed-line strong{font-size:28px}.speed-line b{font-size:14px}.drive-panel small{font-size:8px}.driving .interact-place{bottom:258px;max-width:calc(100% - 130px)}.driving .wiki-panel:not(.collapsed){max-height:calc(100% - 560px)}.top-actions #car-btn{min-width:34px;font-size:16px}.top-actions #car-btn span{display:none}}
