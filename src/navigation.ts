@@ -1,6 +1,7 @@
 import type { Map as MapLibreMap, MapGeoJSONFeature } from 'maplibre-gl'
 import { distance, move, type Location } from './geo.ts'
 import type { Landmark } from './wiki'
+import { categories,type Place } from './places.ts'
 type XY = [number,number]
 type Shape = { kind:'water'|'park'|'building'|'road'|'path'; points: number[][][] }
 const radius=145
@@ -59,6 +60,17 @@ export class NavigationMap {
     }
     this.names=data('transportation_name').filter(f=>(f.properties?.name||f.properties?.name_en)&&lines(f).some(line=>near(p,line)))
   }
+  frontage(p:Location):Location {
+    let best:{point:Location;meters:number;cls:string}|undefined
+    for(const f of this.roads){
+      const cls=String(f.properties?.class)
+      if(!['primary','secondary','tertiary','minor','street','street_limited','service','path','pedestrian'].includes(cls))continue
+      for(const line of lines(f)){const candidate=closestOnPath(p,line);if(candidate&&candidate.meters<45&&(!best||candidate.meters<best.meters))best={...candidate,cls}}
+    }
+    if(!best||best.meters<3)return p
+    const width=['primary','secondary'].includes(best.cls)?8:['tertiary'].includes(best.cls)?6.2:['path','pedestrian'].includes(best.cls)?1.5:5.1
+    return move(best.point,bearing(best.point,p),Math.min(width,best.meters))
+  }
   street(p:Location):string | undefined{
     let best=45,street:string|undefined
     for(const f of this.names){
@@ -104,7 +116,7 @@ export class NavigationMap {
       }
     }
     if(trail.length>1){ctx.beginPath();path(trail.map(x=>[x.lng,x.lat]),false);ctx.strokeStyle='#8fe2bc91';ctx.lineWidth=2;ctx.setLineDash([3,5]);ctx.stroke();ctx.setLineDash([])}
-    for(const place of places){const [x,y]=xy([place.location.lng,place.location.lat]);ctx.fillStyle='#68c6aa';ctx.beginPath();ctx.arc(x,y,3.2*size/200,0,Math.PI*2);ctx.fill()}
+    for(const place of places){const [x,y]=xy([place.location.lng,place.location.lat]);ctx.fillStyle='category' in place?categories[(place as Place).category].color:'#68c6aa';ctx.beginPath();ctx.arc(x,y,3.0*size/200,0,Math.PI*2);ctx.fill()}
     if(target){
       let [x,y]=xy([target.location.lng,target.location.lat])
       const d=Math.hypot(x-mid,y-mid), max=mid-12

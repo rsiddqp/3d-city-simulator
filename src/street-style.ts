@@ -48,9 +48,9 @@ export function installStreetStyle(map: Map) {
   if(map.getLayer('road_area_pattern')) {map.setPaintProperty('road_area_pattern','fill-pattern',null);map.setPaintProperty('road_area_pattern','fill-color','#e1d3b9')}
   if(map.getLayer('building-3d')){
     map.setPaintProperty('building-3d','fill-extrusion-opacity',1)
-    map.setPaintProperty('building-3d','fill-extrusion-height',['max',['coalesce',['get','render_height'],8],3])
-    map.setPaintProperty('building-3d','fill-extrusion-base',['coalesce',['get','render_min_height'],0])
-    map.setPaintProperty('building-3d','fill-extrusion-color',['to-color',['get','colour'],['interpolate',['linear'],['coalesce',['get','render_height'],8],3,['to-color','#b6a28c'],12,['to-color','#d7c1a5'],28,['to-color','#b6b7a9'],60,['to-color','#8d9eaa'],150,['to-color','#b5d0d8']]])
+    map.setPaintProperty('building-3d','fill-extrusion-height',['max',['to-number',['get','render_height'],8],3])
+    map.setPaintProperty('building-3d','fill-extrusion-base',['to-number',['get','render_min_height'],0])
+    map.setPaintProperty('building-3d','fill-extrusion-color',['to-color',['get','colour'],['interpolate',['linear'],['to-number',['get','render_height'],8],3,['to-color','#b6a28c'],12,['to-color','#d7c1a5'],28,['to-color','#b6b7a9'],60,['to-color','#8d9eaa'],150,['to-color','#b5d0d8']]])
     map.setPaintProperty('building-3d','fill-extrusion-vertical-gradient',true)
   }
   // Visible transit stops from the actual POI layer, not invented routes.
@@ -80,7 +80,7 @@ export function installStreetStyle(map: Map) {
   }
 }
 export function setStreetDetail(map: Map, enabled: boolean) {
-  for(const id of ['highway-name-path','highway-name-minor','highway-name-major','highway-shield-non-us','highway-shield-us-interstate','highway-shield-us-state','road_shield_us','road_one_way_arrow','road_one_way_arrow_opposite','poi_r20','poi_r7','poi_r1','poi_transit']) if(map.getLayer(id))map.setLayoutProperty(id,'visibility',enabled?'none':'visible')
+  for(const id of ['highway-name-path','highway-name-minor','highway-name-major','highway-shield-non-us','highway-shield-us-interstate','highway-shield-us-state','road_shield_us','road_one_way_arrow','road_one_way_arrow_opposite','poi_r20','poi_r7','poi_r1','poi_transit']) if(map.getLayer(id))map.setLayoutProperty(id,'visibility',id.startsWith('poi_')?'none':enabled?'none':'visible')
   for(const id of highDetailLayers) if(map.getLayer(id)) map.setLayoutProperty(id,'visibility',enabled?'visible':'none')
   for(const id of ['highway-name-path','highway-name-minor','highway-name-major']) if(map.getLayer(id)) {
     map.setPaintProperty(id,'text-color',enabled?'#f6f0df':'#35464a')
