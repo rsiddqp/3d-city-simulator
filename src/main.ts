@@ -11,6 +11,7 @@ import { getFootfall,nearestReading,crowdDensity,type Footfall } from './footfal
 import { loadRoadProfile,nearestRoadReading,carDensity } from './road-profile'
 import { streetSegments,type StreetSegment } from './traffic'
 import { canFitCar,parkNear,stepDrive,exitPosition,type VehicleState } from './driving'
+import type {WorldData} from './drive-world'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 let map: maplibregl.Map
@@ -32,6 +33,8 @@ let lastStreetLabels=0
 let trail:Location[]=[{...START}]
 let wikiAt: Location | undefined, lastWiki = 0, loadingWiki = false, activeWiki: AbortController | undefined
 let lastHud = 0, lastBuildings = 0, buildings: MapGeoJSONFeature[] = []
+let worldData:WorldData={buildings:[],transport:[],water:[],parks:[]}
+let dataCenter:Location|undefined,lastGeoQuery=0,lastDriveMap=0,lastVehicleHud=0,driveGeoAt:Location|undefined,driveDataDirty=true
 let footprints:{poly:number[][][];minX:number;maxX:number;minY:number;maxY:number}[]=[]
 let lastFrame = performance.now(), toastTimer: number | undefined
 const pressed = new Set<string>()
@@ -52,6 +55,16 @@ const fatal = (message: string) => {
 const point = () => new maplibregl.LngLat(position.lng, position.lat)
 const follow = () => {
   if(!ready||overview)return
+  if(avatar?.nativeDriving){
+    // The hidden overhead data viewport is recentered only on demand, not
+    // every animation frame. Wide coverage preloads the road network ahead.
+    const now=performance.now()
+    if(!dataCenter||distance(dataCenter,position)>85&&now-lastDriveMap>1800){
+      dataCenter={...position};lastDriveMap=now
+      map.jumpTo({center:point(),zoom:16.7,pitch:0,bearing:0})
+    }
+    return
+  }
   const ahead=move(position,cameraHeading,driving?(wideView?18:11):wideView?11:7)
   // Position the camera physically behind the avatar instead of just tilting a map.
   let behind=move(position,cameraHeading+180,driving?(wideView?24:11.5):wideView?20:9.5)
@@ -76,8 +89,15 @@ function blockAt(p: Location) {
 }
 function loadBuildings() {
   if(!ready || !map.getSource('openmaptiles'))return
+  const now=performance.now()
+  if(now-lastGeoQuery<(avatar.nativeDriving?1800:800))return
+  if(avatar.nativeDriving&&driveGeoAt&&!driveDataDirty&&distance(driveGeoAt,position)<45)return
+  lastGeoQuery=now
+  if(avatar.nativeDriving){driveGeoAt={...position};driveDataDirty=false}
   try {
-    buildings=map.querySourceFeatures('openmaptiles',{sourceLayer:'building'}).filter(f=>f.properties?.hide_3d!==true)
+    const nextBuildings=map.querySourceFeatures('openmaptiles',{sourceLayer:'building'}).filter(f=>f.properties?.hide_3d!==true)
+    if(!nextBuildings.length&&buildings.length)return
+    buildings=nextBuildings
     footprints=[]
     for(const f of buildings){
       if(Number(f.properties?.render_min_height)>2.5)continue
@@ -95,8 +115,16 @@ function loadBuildings() {
       const pois=map.querySourceFeatures('openmaptiles',{sourceLayer:'poi'})
       avatar.setFurniture(pois);avatar.setFacades(buildings);mappedPlaces=osmPlaces(pois)
       allPlaces=mergePlaces(mappedPlaces,businessPlaces.filter(p=>distance(p.location,position)<1100));avatar.setStorefronts(allPlaces,buildings)
-      const transport=map.querySourceFeatures('openmaptiles',{sourceLayer:'transportation'});roads=streetSegments(transport,position);if(!car&&!driving)car=parkNear(position,roads,blockAt,cameraHeading);avatar.setTraffic(transport,blockAt);avatar.setCarDensity(carDensity(nearestRoadReading(roadProfile,position)))
-      renderPlaces(true);updatePlaceMap()
+      const transport=map.querySourceFeatures('openmaptiles',{sourceLayer:'transportation'})
+      if(transport.length){
+        roads=streetSegments(transport,position,avatar.nativeDriving?260:170)
+        if(!car&&!driving)car=parkNear(position,roads,blockAt,cameraHeading)
+        avatar.setTraffic(transport,blockAt)
+        worldData={buildings,transport,water:map.querySourceFeatures('openmaptiles',{sourceLayer:'water'}),parks:[...map.querySourceFeatures('openmaptiles',{sourceLayer:'park'}),...map.querySourceFeatures('openmaptiles',{sourceLayer:'landcover'}).filter(f=>['grass','wood'].includes(String(f.properties?.class)))]}
+        avatar.refreshDriving(worldData)
+      }
+      avatar.setCarDensity(carDensity(nearestRoadReading(roadProfile,position)))
+      if(!guideCollapsed||!driving)renderPlaces(true);updatePlaceMap()
     }catch{}
   }
 }
@@ -165,11 +193,15 @@ function updateWorldSigns(){
   $('world-signs').hidden=false
   const width=map.getContainer().clientWidth,height=map.getContainer().clientHeight
   const options=nearbyPlaces(allPlaces,position,'all','',150).filter(p=>p.meters>4).slice(0,100)
-  const candidates=options.map(p=>({p,xy:map.project(placeFrontage(p)),angle:Math.abs((bearing(position,placeFrontage(p))-cameraHeading+540)%360-180)})).filter(x=>x.angle<82&&x.xy.x>35&&x.xy.x<width-35&&x.xy.y>height*.16&&x.xy.y<height*.84)
+  const candidates=options.flatMap(p=>{
+    const anchor=placeFrontage(p),xy=avatar.nativeDriving?avatar.projectDriving(anchor):map.project(anchor)
+    if(!xy)return []
+    return [{p,xy,angle:Math.abs((bearing(position,anchor)-cameraHeading+540)%360-180)}]
+  }).filter(x=>x.angle<82&&x.xy.x>35&&x.xy.x<width-35&&x.xy.y>height*.16&&x.xy.y<height*.84)
   const chosen:{p:Place;xy:{x:number;y:number}}[]=[]
   const panels=[$('location-panel'),$('wiki-panel'),$('minimap-btn'),$('activity-pill'),$('drive-panel'),$('car-btn')].filter(x=>x&&!x.hidden).map(x=>x.getBoundingClientRect())
   for(const {p,xy} of candidates){
-    if(chosen.length>=(width<650?5:9))break
+    if(chosen.length>=(driving?3:width<650?5:9))break
     if(panels.some(r=>xy.x>r.left-40&&xy.x<r.right+40&&xy.y>r.top-5&&xy.y<r.bottom+30))continue
     if(chosen.some(x=>Math.abs(x.xy.x-xy.x)<110&&Math.abs(x.xy.y-xy.y)<34))continue
     chosen.push({p,xy})
@@ -220,7 +252,7 @@ async function refreshFootfall(force=false){
 
 let markerSignature=''
 function updateWikiMarkers() {
-  if (!ready) return
+  if (!ready||avatar?.nativeDriving) return
   const source=map.getSource('wiki-places') as maplibregl.GeoJSONSource|undefined
   const visible = nearest(wiki.places,position,240).slice(0,5)
   if(target && !visible.some(p=>p.id===target?.id)) visible.push({...target,meters:distance(position,target.location)})
@@ -288,12 +320,12 @@ function updateHud() {
   $('distance').textContent=formatDistance(driving?driven:walked);$('distance-label').textContent=driving?'driven':'walked'
   $('heading').textContent=cardinal(cameraHeading)+' · '+Math.round(cameraHeading%360)+'°'
   $('compass-arrow').style.transform='rotate('+(-cameraHeading)+'deg)'
-  renderWiki();renderPlaces();if(activeTab==='activity'||performance.now()%1000<320)renderActivity()
+  renderWiki();if(!driving||!guideCollapsed)renderPlaces();if(activeTab==='activity'||performance.now()%1000<320)renderActivity()
   $('local-time').textContent=new Intl.DateTimeFormat('en-AU',{timeZone:'Australia/Melbourne',hour:'2-digit',minute:'2-digit'}).format(new Date())+' local'
   $('city-speed').textContent=driving?'Driving':pressed.has('shift')?'Running':'On foot';updateVehicleHud()
   const street=navigation?.street(position)
   $('street-context').textContent=street?'Nearest street: '+street:'Walk toward a named street'
-  if(navigation&&performance.now()-lastStreetLabels>800){
+  if(navigation&&!avatar?.nativeDriving&&performance.now()-lastStreetLabels>800){
     lastStreetLabels=performance.now()
     const source=map.getSource('city-street-labels') as maplibregl.GeoJSONSource|undefined
     source?.setData({type:'FeatureCollection',features:navigation.streetLabels(position,cameraHeading)})
@@ -328,13 +360,29 @@ function updateVehicleHud(){
     $('speed-fill').style.width=Math.min(100,speed/55*100)+'%'
   }
 }
+function startDriveView(){
+  if(!car||!driving||overview)return
+  const native=avatar.startDriving(worldData,car.heading,wideView)
+  $('app').classList.toggle('native-driving',native)
+  $('drive-quality').hidden=!native
+  if(native){
+    dataCenter=undefined;driveGeoAt=undefined;driveDataDirty=true
+    guideCollapsed=true;setTab(activeTab,false)
+    follow()
+    avatar.drawDriving(car.heading,car.speed,wideView,0,blockAt)
+  }
+}
+function stopDriveView(){
+  if(!avatar)return
+  avatar.stopDriving();$('app').classList.remove('native-driving');dataCenter=undefined
+}
 function toggleCar(){
   if(!ready||overview)return
   if(driving&&car){
     if(Math.abs(car.speed)>.4){notice('Stop the car before exiting');return}
     const out=exitPosition(car,blockAt,roads)
     if(!out){notice('No clear space to exit here. Move to a wider street.');return}
-    driving=false;position=out;playerHeading=car.heading;cameraHeading=car.heading;pressed.clear()
+    driving=false;stopDriveView();position=out;playerHeading=car.heading;cameraHeading=car.heading;pressed.clear()
     notice('On foot · your car is parked nearby')
   }else{
     if(!car||distance(position,car.position)>18){
@@ -346,10 +394,10 @@ function toggleCar(){
     driving=true;wideView=false;$('camera-btn').innerHTML='◉ <span>Close</span>';position={...car.position};cameraHeading=car.heading;playerHeading=car.heading;pressed.clear()
     notice('Driving · WASD to steer, Space or Shift to brake')
   }
-  avatar.update(position,playerHeading,false,false,0);avatar.setVehicle(car,driving,0,false);updateVehicleHud();follow();updateHud()
+  avatar.update(position,playerHeading,false,false,0);avatar.setVehicle(car,driving,0,false);if(driving)startDriveView();updateVehicleHud();follow();updateHud()
 }
 function frame(now: number) {
-  const dt=Math.min(0.16,Math.max(0,(now-lastFrame)/1000));lastFrame=now
+  const rawDt=Math.max(0,(now-lastFrame)/1000),dt=Math.min(0.16,rawDt);lastFrame=now
   if(ready && !overview && !$<HTMLDialogElement>('help').open) {
     const turn=(pressed.has('e')?1:0)-(pressed.has('q')?1:0)
     const f=(pressed.has('w')?1:0)-(pressed.has('s')?1:0)
@@ -370,7 +418,8 @@ function frame(now: number) {
       moved=distance(prior,position)>.0001
       avatar.update(position,playerHeading,false,false,dt);avatar.setVehicle(car,true,dt,braking)
       if(moved||Math.abs(error)>.05)follow()
-      updateVehicleHud()
+      if(avatar.nativeDriving)avatar.drawDriving(car.heading,car.speed,wideView,dt,blockAt,rawDt)
+      if(now-lastVehicleHud>100){lastVehicleHud=now;updateVehicleHud()}
     }else{
     if(turn)cameraHeading=(cameraHeading+turn*100*dt+360)%360
     if(f||r) {
@@ -389,15 +438,15 @@ function frame(now: number) {
     avatar.update(position,playerHeading,moved,running,dt);avatar.setVehicle(car,false,dt,false)
     if(turn||moved)follow()
     }
-    if(now-lastSignUpdate>100){lastSignUpdate=now;updateWorldSigns()}
-    if(now-lastBuildings>1600){lastBuildings=now;loadBuildings()}
+    if(now-lastSignUpdate>(driving?180:100)){lastSignUpdate=now;updateWorldSigns()}
+    if(now-lastBuildings>(driving?2200:1600)){lastBuildings=now;loadBuildings()}
     if(now-lastHud>300){lastHud=now;updateHud();void refreshWiki();void refreshFootfall();updateWikiMarkers()}
   }
   requestAnimationFrame(frame)
 }
 function setOverview(value: boolean) {
   if(!ready)return
-  overview=value;if(car)car.speed=0;updateVehicleHud();$('world-signs').hidden=value;$('interact-place').hidden=value;pressed.clear();$('map-tip').hidden=!value;$('minimap-btn').hidden=value
+  overview=value;if(value&&avatar.nativeDriving)stopDriveView();if(car)car.speed=0;updateVehicleHud();$('world-signs').hidden=value;$('interact-place').hidden=value;pressed.clear();$('map-tip').hidden=!value;$('minimap-btn').hidden=value
   setStreetDetail(map,!value);avatar.setWorldDetail(!value);map.setLayoutProperty('city-places','visibility',value?'visible':'none');updatePlaceMap()
   $('camera-btn').hidden=value
   $('toggle-view').innerHTML=value?'↙ <span>Walk</span>':'⌗ <span>Map</span>'
@@ -406,11 +455,11 @@ function setOverview(value: boolean) {
     map.dragPan.enable();map.scrollZoom.enable();map.touchZoomRotate.enable()
     map.easeTo({center:point(),pitch:0,zoom:15.7,bearing:0,duration:500})
   } else {
-    map.stop();map.dragPan.disable();map.scrollZoom.disable();map.touchZoomRotate.disable();avatar.setVehicle(car,driving,0,false);follow()
+    map.stop();map.dragPan.disable();map.scrollZoom.disable();map.touchZoomRotate.disable();avatar.setVehicle(car,driving,0,false);if(driving)startDriveView();follow()
   }
 }
 function reset() {
-  position={...START};walked=0;driven=0;driving=false;car=undefined;cameraHeading=START_HEADING;playerHeading=START_HEADING;trail=[{...START}];target=undefined;pressed.clear()
+  stopDriveView();position={...START};walked=0;driven=0;driving=false;car=undefined;cameraHeading=START_HEADING;playerHeading=START_HEADING;trail=[{...START}];target=undefined;pressed.clear()
   if(overview)setOverview(false)
   if(ready){avatar.update(position,START_HEADING,false,false,0);avatar.setVehicle(undefined,false,0,false);follow();loadBuildings()}
   wikiAt=undefined;lastWiki=0;footAt=undefined;updateHud();void refreshWiki(true);void refreshFootfall(true)
@@ -418,8 +467,11 @@ function reset() {
 }
 function switchCamera(){wideView=!wideView;$('camera-btn').innerHTML=wideView?'◉ <span>Wide</span>':'◉ <span>Close</span>';notice(wideView?'Wide camera':'Close camera');follow()}
 function installControls() {
+  window.addEventListener('drive-renderer-lost',()=>{stopDriveView();$('drive-quality').hidden=true;follow();notice('Graphics reset · switched to map renderer')})
+  $('drive-quality').addEventListener('click',()=>{const mode=avatar?.cycleDriveQuality();if(mode)$('drive-quality').textContent='Quality: '+mode})
+
   window.addEventListener('keydown',e=>{
-    if(e.target instanceof HTMLElement && (e.target.closest('input,select,textarea')||e.target.isContentEditable||(e.target.closest('button,a,dialog')&&[' ','Enter'].includes(e.key))))return
+    if(e.target instanceof HTMLElement && (e.target.closest('input,select,textarea')||e.target.isContentEditable||(e.target.closest('button,a,dialog')&&[' ','Enter'].includes(e.key)&&!(driving&&e.key===' '))))return
     const key=keyAlias[e.key.toLowerCase()]||e.key.toLowerCase()
     if(['w','a','s','d','q','e','shift','m','c','f','g',' '].includes(key)){
       if($<HTMLDialogElement>('help').open)return
@@ -483,6 +535,7 @@ async function initialize() {
     map=new maplibregl.Map({
       container:'map',style,
       center:START,zoom:20.35,pitch:72,maxPitch:80,maxZoom:23,bearing:START_HEADING,
+      maxTileCacheZoomLevels:8,fadeDuration:180,
       maxBounds:[[BOUNDS.minLng,BOUNDS.minLat],[BOUNDS.maxLng,BOUNDS.maxLat]],
       dragPan:false,dragRotate:false,scrollZoom:false,touchZoomRotate:false,doubleClickZoom:false,boxZoom:false,keyboard:false,
       attributionControl:{compact:true,customAttribution:'<a href="https://data.melbourne.vic.gov.au/explore/dataset/trees-with-species-and-dimensions-urban-forest/information/" target="_blank" rel="noopener">City of Melbourne open data (CC BY)</a>'},antialias:true
@@ -516,6 +569,7 @@ async function initialize() {
     requestAnimationFrame(frame)
     if(matchMedia('(max-width:650px)').matches){guideCollapsed=true;setTab('places',false)}
   })
+  map.on('sourcedata',event=>{if(event.sourceId==='openmaptiles'&&event.sourceDataType==='content')driveDataDirty=true})
   map.on('idle',()=>{if(ready){status('City ready','ready');loadBuildings()}})
   map.on('click',event=>{
     if(!overview||!inBounds(event.lngLat))return
@@ -523,7 +577,7 @@ async function initialize() {
     if(hit){const place=allPlaces.find(p=>p.id===hit.properties?.id);if(place){showPlace(place);return}}
     const candidate={lng:event.lngLat.lng,lat:event.lngLat.lat}
     if(blockAt(candidate)){notice('Choose a street or open space');return}
-    activeWiki?.abort();driving=false;if(car)car.speed=0;position=candidate;selectedPlace=undefined;footAt=undefined;trail=[{...position}];wikiAt=undefined;lastWiki=0
+    activeWiki?.abort();driving=false;stopDriveView();if(car)car.speed=0;position=candidate;selectedPlace=undefined;footAt=undefined;trail=[{...position}];wikiAt=undefined;lastWiki=0
     setOverview(false);avatar.update(position,playerHeading,false,false,0);avatar.setVehicle(car,false,0,false);follow();updateHud();void refreshWiki(true)
   })
 }

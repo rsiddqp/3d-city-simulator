@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import type { VehicleState } from './driving'
 import type { Location } from './geo'
 export class PlayerVehicle {
@@ -9,11 +10,11 @@ export class PlayerVehicle {
  private wheelSpin=0
  constructor(){
   const standard=(color:number,roughness=.62,metalness=.12)=>new THREE.MeshStandardMaterial({color,roughness,metalness})
-  const paint=standard(0x305b77,.29,.42),trim=standard(0x202628,.64),glass=standard(0x253d4b,.23,.25),rubber=standard(0x1c1e21,.91),alloy=standard(0xb6bdc2,.32,.56),white=standard(0xe7e7db)
+  const paint=standard(0x305b77,.40,.20),trim=standard(0x202628,.64),glass=standard(0x253d4b,.23,.25),rubber=standard(0x1c1e21,.91),alloy=standard(0xb6bdc2,.32,.56),white=standard(0xe7e7db)
   const head=new THREE.MeshStandardMaterial({color:0xfff7df,emissive:0xffebc2,emissiveIntensity:.33})
   this.brakeLights=new THREE.MeshStandardMaterial({color:0xc92831,emissive:0xc92831,emissiveIntensity:.4})
   const box=(w:number,h:number,d:number,x:number,y:number,z:number,mat:THREE.Material,parent=this.group)=>{
-   const mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);mesh.position.set(x,y,z);parent.add(mesh);return mesh
+   const mesh=new THREE.Mesh((mat===paint||mat===trim)?new RoundedBoxGeometry(w,h,d,2,Math.min(.065,w*.13,h*.22,d*.15)):new THREE.BoxGeometry(w,h,d),mat);mesh.position.set(x,y,z);parent.add(mesh);return mesh
   }
   // Beveled silhouette with a tapered cabin and separately modeled glazing.
   const profile=(bottomW:number,topW:number,bottomD:number,topD:number,height:number,y:number,z:number,material:THREE.Material)=>{
@@ -46,8 +47,8 @@ export class PlayerVehicle {
   box(.76,.21,.045,0,.65,-2.115,trim);box(.29,.11,.035,0,.53,2.16,white)
   // Soft contact shadow anchors the car to the road without a costly shadow pass.
   const canvas=document.createElement('canvas');canvas.width=canvas.height=64
-  const ctx=canvas.getContext('2d')!;const grad=ctx.createRadialGradient(32,32,5,32,32,32);grad.addColorStop(0,'rgba(0,0,0,.48)');grad.addColorStop(1,'rgba(0,0,0,0)');ctx.fillStyle=grad;ctx.fillRect(0,0,64,64)
-  const shadow=new THREE.Mesh(new THREE.PlaneGeometry(2.9,5.5),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(canvas),transparent:true,depthWrite:false}));shadow.rotation.x=-Math.PI/2;shadow.position.y=-.11;this.group.add(shadow)
+  const ctx=canvas.getContext('2d')!;const grad=ctx.createRadialGradient(32,32,5,32,32,32);grad.addColorStop(0,'rgba(0,0,0,.65)');grad.addColorStop(1,'rgba(0,0,0,0)');ctx.fillStyle=grad;ctx.fillRect(0,0,64,64)
+  const shadow=new THREE.Mesh(new THREE.PlaneGeometry(3.2,5.7),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(canvas),transparent:true,depthWrite:false}));shadow.rotation.x=-Math.PI/2;shadow.position.y=.006;this.group.add(shadow)
   this.group.visible=false
  }
  update(car:VehicleState|undefined,position:Location,dt:number,braking:boolean){

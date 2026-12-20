@@ -11,6 +11,8 @@ import { StorefrontSigns } from './storefronts'
 import type { Place } from './places'
 import { streetSegments } from './traffic'
 import type { VehicleState } from './driving'
+import { DriveRenderer } from './drive-renderer'
+import type { WorldData } from './drive-world'
 import type { MapGeoJSONFeature } from 'maplibre-gl'
 export class AvatarLayer implements CustomLayerInterface {
   id = 'walking-avatar'
@@ -18,6 +20,7 @@ export class AvatarLayer implements CustomLayerInterface {
   renderingMode = '3d' as const
   private map?: Map
   private renderer?: THREE.WebGLRenderer
+  private driveRenderer?: DriveRenderer
   private camera = new THREE.Camera()
   private scene = new THREE.Scene()
   private trees = new StreetTrees()
@@ -74,27 +77,42 @@ export class AvatarLayer implements CustomLayerInterface {
     void this.trees.load().then(()=>{this.trees.update(this.position);map.triggerRepaint()})
   }
   update(position: Location, heading: number, walking: boolean, running: boolean, delta: number) {
-    this.position = position; this.trees.update(position); this.furniture.update(position); this.traffic.update(position,delta);this.facades.update(position);this.urban.update(position);this.storefronts.update(position); this.heading = heading; this.walking = walking; this.running = running
+    this.position = position; this.trees.update(position); this.furniture.update(position); this.traffic.update(position,delta);if(!this.driveRenderer?.enabled)this.facades.update(position);this.urban.update(position);this.storefronts.update(position); this.heading = heading; this.walking = walking; this.running = running
     if (walking) this.step += delta * (running ? 12 : 8)
     const stride = walking ? Math.sin(this.step) * (running ? 0.7 : 0.48) : 0
     this.legs[0].rotation.x = stride; this.legs[1].rotation.x = -stride
     this.arms[0].rotation.x = -stride; this.arms[1].rotation.x = stride
     this.body.position.y = walking ? Math.abs(Math.sin(this.step))*0.045 : 0
     this.avatar.rotation.y = -heading * Math.PI / 180
-    if (this.walking||this.traffic.group.visible) this.map?.triggerRepaint()
+    if (!this.driveRenderer?.enabled && (this.walking||this.traffic.group.visible)) this.map?.triggerRepaint()
   }
-  setFurniture(features:MapGeoJSONFeature[]) { this.furniture.receive(features,this.position);this.map?.triggerRepaint() }
-  setFacades(features:MapGeoJSONFeature[]){this.facades.receive(features,this.position)}
+  setFurniture(features:MapGeoJSONFeature[]) { this.furniture.receive(features,this.position);if(!this.driveRenderer?.enabled)this.map?.triggerRepaint() }
+  setFacades(features:MapGeoJSONFeature[]){if(!this.driveRenderer?.enabled)this.facades.receive(features,this.position)}
   setStorefronts(places:Place[],features:MapGeoJSONFeature[]){this.storefronts.receive(places,features,this.position)}
   setTraffic(features:MapGeoJSONFeature[],blocked:(p:Location)=>boolean){this.traffic.receive(features,this.position,blocked);this.urban.receive(streetSegments(features,this.position),this.position,blocked)}
-  setVehicle(car:VehicleState|undefined,driving:boolean,dt:number,braking:boolean){this.avatar.visible=!driving;this.traffic.setPlayerCar(car?.position);this.vehicle.update(car,this.position,dt,braking);this.map?.triggerRepaint()}
+  setVehicle(car:VehicleState|undefined,driving:boolean,dt:number,braking:boolean){this.avatar.visible=!driving;this.traffic.setPlayerCar(car?.position);this.vehicle.update(car,this.position,dt,braking);if(!this.driveRenderer?.enabled)this.map?.triggerRepaint()}
   setCarDensity(value:number){this.traffic.setCarDensity(value,this.position)}
   setCrowdDensity(value:number){this.traffic.setDensity(value,this.position)}
   trafficCounts(){return this.traffic.counts()}
   vehicleBlocks(next:Location,previous:Location){return this.traffic.vehicleBlocks(next,previous)}
   setWorldDetail(visible:boolean) { this.trees.setVisible(visible);this.furniture.group.visible=visible;this.traffic.group.visible=visible;this.facades.group.visible=visible;this.urban.group.visible=visible;this.storefronts.group.visible=visible;this.vehicle.group.visible=visible;this.avatar.visible=visible; this.map?.triggerRepaint() }
+  startDriving(data:WorldData,heading:number,wide:boolean){
+    try{
+      if(!this.driveRenderer)this.driveRenderer=new DriveRenderer(this.scene,document.getElementById('drive-viewport')!,()=>{this.stopDriving();window.dispatchEvent(new Event('drive-renderer-lost'))})
+      if(!this.driveRenderer.start(data,this.position,heading,wide))return false
+      this.facades.group.visible=false;this.avatar.visible=false
+      // Avoid duplicate surface meshes in the dedicated driving terrain.
+      this.urban.setDriving(true);this.map?.triggerRepaint();return true
+    }catch(error){console.warn('Dedicated driving view unavailable; using map view',error);this.stopDriving();return false}
+  }
+  stopDriving(){this.driveRenderer?.stop();this.facades.group.visible=true;this.urban.setDriving(false)}
+  get nativeDriving(){return !!this.driveRenderer?.enabled}
+  refreshDriving(data:WorldData){this.driveRenderer?.refresh(data,this.position)}
+  drawDriving(heading:number,speed:number,wide:boolean,dt:number,blocked:(p:Location)=>boolean,rawDt?:number){this.driveRenderer?.render(this.position,heading,speed,wide,dt,blocked,rawDt)}
+  cycleDriveQuality(){return this.driveRenderer?.cycleQuality()}
+  projectDriving(p:Location){return this.driveRenderer?.project(p,this.position)}
   render(_gl: WebGLRenderingContext | WebGL2RenderingContext, matrix: Parameters<CustomRenderMethod>[1]) {
-    if(!this.renderer) return
+    if(!this.renderer||this.driveRenderer?.enabled) return
     const c = MercatorCoordinate.fromLngLat(this.position, 0.18)
     const scale = c.meterInMercatorCoordinateUnits()
     const transform = new THREE.Matrix4().makeTranslation(c.x,c.y,c.z)
@@ -105,6 +123,7 @@ export class AvatarLayer implements CustomLayerInterface {
     this.renderer.render(this.scene,this.camera)
   }
   onRemove() {
+    this.driveRenderer?.dispose()
     this.scene.traverse(object => {
       if (object instanceof THREE.Mesh) {
         object.geometry.dispose()

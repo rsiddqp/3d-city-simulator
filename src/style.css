@@ -53,3 +53,20 @@
 .driving .interact-place{max-width:32%}
 @media(max-width:850px){#walk-controls,#drive-controls{gap:4px}.controls span{font-size:9px}.controls kbd{padding:3px 4px;font-size:9px}}
 @media(max-width:650px){.drive-panel{bottom:170px;right:10px;width:111px;padding:8px 10px}.speed-line strong{font-size:28px}.speed-line b{font-size:14px}.drive-panel small{font-size:8px}.driving .interact-place{bottom:258px;max-width:calc(100% - 130px)}.driving .wiki-panel:not(.collapsed){max-height:calc(100% - 560px)}.top-actions #car-btn{min-width:34px;font-size:16px}.top-actions #car-btn span{display:none}}
+/* Native perspective view occupies only the world layer, never the HUD. */
+#drive-viewport{position:absolute;inset:0;overflow:hidden;z-index:1;pointer-events:none;background:#b8cfe0}
+.drive-canvas{display:block;width:100%;height:100%;outline:0}
+.native-driving #map{visibility:hidden}
+.native-driving #map .maplibregl-ctrl-attrib{visibility:visible;z-index:4;position:relative}
+.native-driving #drive-viewport{z-index:0}
+.native-driving #map{z-index:1;pointer-events:none}
+.native-driving .maplibregl-ctrl-bottom-right{z-index:4}
+.native-driving .wiki-panel.collapsed{max-height:none}
+.drive-attribution{position:absolute;right:4px;bottom:2px;z-index:4;background:#f3f5f2d9;color:#24313a;font-size:10px;line-height:1.35;padding:2px 7px;border-radius:7px;pointer-events:auto;text-align:right}
+.drive-attribution a{color:inherit;text-decoration:none}.drive-attribution a:hover{text-decoration:underline}
+.native-driving #map .maplibregl-ctrl-attrib{visibility:hidden}
+@media(max-width:650px){.drive-attribution{font-size:8px;max-width:90%}}
+#drive-quality{display:block;pointer-events:auto;width:100%;text-align:left;padding:7px 0 0;margin-top:5px;border-top:1px solid var(--line);font-size:10px;color:#a6d7e9;font-weight:700}
+@media(max-width:650px){#drive-quality{padding-top:4px;font-size:9px}}
+.native-driving .wiki-panel.collapsed #guide-tabs{display:none}
+@media(max-width:650px){.native-driving .interact-place{bottom:284px}.native-driving .drive-panel{bottom:175px}.native-driving .toast{bottom:135px;max-width:78%}}

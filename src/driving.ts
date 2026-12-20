@@ -10,10 +10,19 @@ const approach=(n:number,target:number,step:number)=>n<target?Math.min(target,n+
 export const MAX_FORWARD=15.3 // 55 km/h
 export const MAX_REVERSE=4.2
 export function roadDistance(p:Location,segment:StreetSegment){
- return closestOnPath(p,[[segment.a.lng,segment.a.lat],[segment.b.lng,segment.b.lat]])?.meters??Infinity
+ const scale=111195*Math.cos(p.lat*Math.PI/180)
+ const ax=(segment.a.lng-p.lng)*scale,az=(segment.a.lat-p.lat)*111195
+ const bx=(segment.b.lng-p.lng)*scale,bz=(segment.b.lat-p.lat)*111195
+ const dx=bx-ax,dz=bz-az,t=Math.max(0,Math.min(1,-(ax*dx+az*dz)/(dx*dx+dz*dz||1)))
+ return Math.hypot(ax+t*dx,az+t*dz)
 }
 export function isRoad(p:Location,roads:StreetSegment[],margin=0){
- return roads.some(r=>r.kind==='road'&&roadDistance(p,r)<=r.width/2-margin)
+ return roads.some(r=>{
+  if(r.kind!=='road')return false
+  const pad=(r.width/2-margin)/88000
+  if(p.lng<Math.min(r.a.lng,r.b.lng)-pad||p.lng>Math.max(r.a.lng,r.b.lng)+pad||p.lat<Math.min(r.a.lat,r.b.lat)-pad||p.lat>Math.max(r.a.lat,r.b.lat)+pad)return false
+  return roadDistance(p,r)<=r.width/2-margin
+ })
 }
 export function canFitCar(p:Location,heading:number,roads:StreetSegment[],blocked:(p:Location)=>boolean){
  if(!inBounds(p)||blocked(p)||!isRoad(p,roads,.35))return false

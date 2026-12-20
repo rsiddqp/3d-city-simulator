@@ -11,6 +11,7 @@
 <body>
   <main id="app">
     <div id="map" aria-label="Interactive 3D map of Melbourne"></div>
+    <div id="drive-viewport" hidden aria-label="Perspective driving view"><div class="drive-attribution"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> · <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://data.melbourne.vic.gov.au/" target="_blank" rel="noopener">City of Melbourne (CC BY)</a></div></div>
     <div id="world-signs" aria-label="Nearby place markers"></div>
     <header class="topbar">
       <div class="brand"><span class="brand-mark" aria-hidden="true">↗</span><div><h1>unwalked<span>.</span></h1><p>Melbourne, Australia</p></div></div>
@@ -58,7 +59,7 @@
     <div class="map-tip" id="map-tip" hidden>Select a venue marker or click open ground to relocate · M to return</div>
     <section id="drive-panel" class="drive-panel hud-panel" hidden aria-label="Vehicle speed">
       <div class="speed-line"><strong id="speed-value">0</strong><span>km/h</span><b id="gear-value">N</b></div>
-      <div class="speed-track"><i id="speed-fill"></i></div><small>Vehicle · street driving</small>
+      <div class="speed-track"><i id="speed-fill"></i></div><small>Vehicle · street driving</small><button id="drive-quality" title="Cycle graphics quality: Auto, Smooth, High" hidden>Quality: Auto</button>
     </section>
     <footer class="bottom">
       <div class="compass hud-panel"><span class="compass-arrow" id="compass-arrow">↑</span><div><strong id="heading">N · 0°</strong><small>Heading</small></div></div>

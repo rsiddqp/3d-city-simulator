@@ -7,7 +7,7 @@ export type StreetSegment={a:Location;b:Location;length:number;heading:number;ki
 export type ActorRoute={segment:StreetSegment;kind:ActorKind;along:number;direction:1|-1;offset:number;speed:number;phase:number;style:number}
 const roadWidths:Record<string,number>={motorway:16,trunk:16,primary:13,secondary:13,tertiary:10,minor:8,street:8,street_limited:8,service:4,track:3}
 const random=(seed:number)=>{const n=Math.sin(seed*91.775+0.37)*43758.5453;return n-Math.floor(n)}
-export function streetSegments(features:MapGeoJSONFeature[],p:Location):StreetSegment[]{
+export function streetSegments(features:MapGeoJSONFeature[],p:Location,radius=170):StreetSegment[]{
  const result:StreetSegment[]=[],seen=new Set<string>()
  for(const f of features){
   const g=f.geometry,cls=String(f.properties?.class),sub=String(f.properties?.subclass)
@@ -19,7 +19,7 @@ export function streetSegments(features:MapGeoJSONFeature[],p:Location):StreetSe
    const a={lng:line[i-1][0],lat:line[i-1][1]},b={lng:line[i][0],lat:line[i][1]},length=distance(a,b)
    if(length<1.5||!Number.isFinite(length))continue
    const middle=move(a,bearing(a,b),length/2)
-   if(distance(p,middle)>170+length/2)continue
+   if(distance(p,middle)>radius+length/2)continue
    const key=[a.lng.toFixed(5)+','+a.lat.toFixed(5),b.lng.toFixed(5)+','+b.lat.toFixed(5)].sort().join(':')+kind
    if(seen.has(key))continue;seen.add(key)
    result.push({a,b,length,heading:bearing(a,b),kind,width:roadWidths[cls]||2,key,oneway:f.properties?.oneway===true||f.properties?.oneway===1||f.properties?.oneway==='yes'})
@@ -28,7 +28,9 @@ export function streetSegments(features:MapGeoJSONFeature[],p:Location):StreetSe
  return result.sort((a,b)=>distance(p,routePoint(a,a.length/2,0))-distance(p,routePoint(b,b.length/2,0)))
 }
 export function routePoint(s:StreetSegment,along:number,offset:number):Location{
- return move(move(s.a,s.heading,along),s.heading+90,offset)
+ const t=along/(s.length||1),lat=s.a.lat+(s.b.lat-s.a.lat)*t,lng=s.a.lng+(s.b.lng-s.a.lng)*t
+ const angle=(s.heading+90)*Math.PI/180
+ return {lat:lat+Math.cos(angle)*offset/111195,lng:lng+Math.sin(angle)*offset/(111195*Math.cos(lat*Math.PI/180))}
 }
 export function createRoutes(segments:StreetSegment[],p:Location,density:number,blocked:(p:Location)=>boolean,carCount=22):ActorRoute[]{
  const routes:ActorRoute[]=[]
@@ -184,14 +186,16 @@ export class CityTraffic {
    if(color!==undefined)mesh.setColorAt(i,new THREE.Color(color))
    counts[name]=i+1
   }
+  const vehiclePositions=this.objects.filter(a=>a.kind!=='pedestrian').map(actor=>({actor,point:routePoint(actor.segment,actor.along,actor.offset)}))
   for(const a of this.objects){
    const current=routePoint(a.segment,a.along,a.offset),trial=routePoint(a.segment,Math.max(0,Math.min(a.segment.length,a.along+a.speed*dt*a.direction)),a.offset)
    const ahead=routePoint(a.segment,Math.max(0,Math.min(a.segment.length,a.along+Math.max(2,a.speed)*a.direction*1.1)),a.offset)
    // Simulated road users slow/stop for a player vehicle or another car nearby.
-   const obstacles=a.kind==='pedestrian'?[]:this.objects.filter(b=>b!==a&&b.kind!=='pedestrian').map(b=>routePoint(b.segment,b.along,b.offset))
+   const obstacles=a.kind==='pedestrian'?[]:vehiclePositions.filter(b=>b.actor!==a).map(b=>b.point)
    if(this.playerCar&&a.kind!=='pedestrian')obstacles.push(this.playerCar)
    if(!obstacles.some(o=>distance(o,ahead)<(a.kind==='tram'?5:3.7)&&distance(o,trial)<distance(o,current)))continueRoute(a,dt,this.segments)
    const pt=routePoint(a.segment,a.along,a.offset)
+   const cached=vehiclePositions.find(b=>b.actor===a);if(cached)cached.point=pt
    if(distance(p,pt)>125||this.blocker(pt))continue
    const x=(pt.lng-p.lng)*111195*Math.cos(p.lat*Math.PI/180),z=-(pt.lat-p.lat)*111195
    const ang=-(a.segment.heading+(a.direction===-1?180:0))*Math.PI/180
@@ -215,6 +219,6 @@ export class CityTraffic {
     add('tramRoofUnit',0,3.22,-2);add('tramPantograph',0,3.65,.7,.56);add('tramPantograph',0,3.65,-.35,-.56);add('tramPantograph',0,3.98,.18,0,Math.PI/2)
    }
   }
-  for(const [name,m] of Object.entries(this.meshes)){m.count=counts[name]||0;m.instanceMatrix.needsUpdate=true;if(m.instanceColor)m.instanceColor.needsUpdate=true}
+  for(const [name,m] of Object.entries(this.meshes)){m.count=counts[name]||0;if(m.count){m.instanceMatrix.needsUpdate=true;if(m.instanceColor)m.instanceColor.needsUpdate=true}}
  }
 }

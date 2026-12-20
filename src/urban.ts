@@ -13,6 +13,7 @@ export class UrbanDetail {
  private meshes:Record<string,THREE.InstancedMesh>={}
  private matrix=new THREE.Object3D()
  private last=0
+ private driving=false
  constructor(){
   const add=(name:string,g:THREE.BufferGeometry,color:number,capacity=800,material?:THREE.Material)=>{
    const mesh=new THREE.InstancedMesh(g,material||new THREE.MeshStandardMaterial({color,roughness:.83}),capacity)
@@ -37,6 +38,7 @@ export class UrbanDetail {
   const plane=new THREE.PlaneGeometry(1,1);plane.rotateX(-Math.PI/2)
   add('grain',plane,0xffffff,750,ground)
  }
+ setDriving(driving:boolean){this.driving=driving;this.meshes.grain.visible=!driving;this.meshes.kerb.visible=!driving}
  receive(roads:StreetSegment[],p:Location,blocked:(p:Location)=>boolean){
   if(this.anchor&&distance(p,this.anchor)<28&&performance.now()-this.last<12000)return
   if(!roads.length)return

@@ -45,7 +45,8 @@ export function mergePlaces(osm:Place[],census:Place[]):Place[]{
 }
 export function nearbyPlaces(places:Place[],p:Location,category:Category|'all'='all',query='',radius=400){
  const q=query.trim().toLowerCase()
- return places.filter(place=>(category==='all'||place.category===category)&&(!q||(place.title+' '+place.kind+' '+(place.address||'')).toLowerCase().includes(q))).map(place=>({...place,meters:distance(place.location,p)})).filter(place=>place.meters<=radius).sort((a,b)=>a.meters-b.meters)
+ const latPad=radius/110900,lngPad=latPad/Math.max(.01,Math.cos(p.lat*Math.PI/180))
+ return places.filter(place=>Math.abs(place.location.lat-p.lat)<=latPad&&Math.abs(place.location.lng-p.lng)<=lngPad&&(category==='all'||place.category===category)&&(!q||(place.title+' '+place.kind+' '+(place.address||'')).toLowerCase().includes(q))).map(place=>({...place,meters:distance(place.location,p)})).filter(place=>place.meters<=radius).sort((a,b)=>a.meters-b.meters)
 }
 export async function loadBusinessSnapshot():Promise<Place[]>{
  try{
