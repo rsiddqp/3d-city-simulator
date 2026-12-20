@@ -110,11 +110,12 @@ export class AvatarLayer implements CustomLayerInterface {
     this.avatar.rotation.y = -heading * Math.PI / 180
     if (!this.driveRenderer?.enabled && (this.walking||this.traffic.group.visible)) this.map?.triggerRepaint()
   }
-  setSkateboard(enabled:boolean){this.skating=enabled;this.skateboard.visible=enabled}
-  setFurniture(features:MapGeoJSONFeature[]) { this.furniture.receive(features,this.position);if(!this.driveRenderer?.enabled)this.map?.triggerRepaint() }
+  setLift(y:number){this.avatar.position.y=y}
+  setSkateboard(enabled:boolean){this.setLift(0);this.skating=enabled;this.skateboard.visible=enabled}
+  setFurniture(features:MapGeoJSONFeature[],occupied:(p:Location)=>boolean) { this.trees.setLanes(occupied);this.furniture.receive(features,this.position,occupied);if(!this.driveRenderer?.enabled)this.map?.triggerRepaint() }
   setFacades(features:MapGeoJSONFeature[]){if(!this.driveRenderer?.enabled)this.facades.receive(features,this.position)}
   setStorefronts(places:Place[],features:MapGeoJSONFeature[]){this.storefronts.receive(places,features,this.position)}
-  setTraffic(features:MapGeoJSONFeature[],blocked:(p:Location)=>boolean,detail?:CityDetail,heading=0,segments?:StreetSegment[]){this.traffic.receive(features,this.position,blocked,detail,heading,segments);this.urban.receive(streetSegments(features,this.position,260),this.position,blocked)}
+  setTraffic(features:MapGeoJSONFeature[],blocked:(p:Location)=>boolean,detail?:CityDetail,heading=0,segments?:StreetSegment[]){this.traffic.receive(features,this.position,blocked,detail,heading,segments);this.urban.receive(segments??streetSegments(features,this.position,260),this.position,p=>blocked(p)||!!detail?.road(p))}
   setVehicle(car:VehicleState|undefined,driving:boolean,dt:number,braking:boolean){this.avatar.visible=!driving;this.headlight.intensity=driving&&car?this.night*95:0;if(driving&&car){const h=car.heading*Math.PI/180;this.headlight.position.set(Math.sin(h)*1.9,.7,-Math.cos(h)*1.9);this.headTarget.position.set(Math.sin(h)*21,.05,-Math.cos(h)*21)}this.traffic.setPlayerCar(car?.position);this.vehicle.update(car,this.position,dt,braking);if(!this.driveRenderer?.enabled)this.map?.triggerRepaint()}
   setEnvironment(env:CityEnvironment){
     this.environment=env

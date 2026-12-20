@@ -1,3 +1,4 @@
+import {laneIndex} from './driving.ts'
 import {distance,move,type Location} from './geo.ts'
 import {bearing} from './navigation.ts'
 import type {ActorKind,StreetSegment} from './traffic.ts'
@@ -54,6 +55,7 @@ export class TrafficSimulation{
  private time=0
  private spawnTimer=0
  private maintenanceKind=0
+ private inLane=laneIndex([])
  private signalsReady=false
  private signalPosts:{id:string;position:Location;heading:number}[]=[]
  private optionCache=new Map<string,Edge[]>()
@@ -93,7 +95,7 @@ export class TrafficSimulation{
    if(unique.length!==4||[...this.junctions.values()].some(j=>distance(j.position,roads[0].start)<45))continue
    this.junctions.set(key,{position:roads[0].start,kind:'INT',approaches:unique.map(e=>directed(e.segment,e.dir===1?-1:1)),axis:roads[0].heading})
   }
-  this.signalPosts=[];this.signalsReady=false
+  this.inLane=laneIndex(segments);this.signalPosts=[];this.signalsReady=false
   if(!this.initialized){this.fill(p,true);this.initialized=this.actors.length>0}
  }
  setActivitySamples(car:ActivitySample[],pedestrian:ActivitySample[]){this.activity={car,pedestrian}}
@@ -195,7 +197,7 @@ export class TrafficSimulation{
     for(const e of j.approaches){
      const h=e.heading
      const offsets=Array.from({length:14},(_,i)=>Math.max(3,e.segment.width/2-.8)+i*.85)
-     const points=[Math.max(7,e.segment.width*.65),11,15].flatMap(d=>offsets.map(o=>move(move(j.position,h,-d),h-90,o))).filter(q=>!this.blocked(q)&&!this.environment.road?.(q))
+     const points=[Math.max(7,e.segment.width*.65),11,15].flatMap(d=>offsets.map(o=>move(move(j.position,h,-d),h-90,o))).filter(q=>!this.inLane(q)&&!this.blocked(q)&&!this.environment.road?.(q))
      const point=points.find(q=>this.environment.sidewalk?.(q))||(!this.environment.covers?.(j.position)?points[0]:undefined)
      if(!point||this.signalPosts.some(v=>distance(v.position,point)<4))continue
      this.signalPosts.push({id,position:point,heading:h})

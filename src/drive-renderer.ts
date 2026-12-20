@@ -146,7 +146,7 @@ void main(){
  }
  render(p:Location,heading:number,speed:number,wide:boolean,dt:number,blocked:(p:Location)=>boolean,rawDt=dt,driving=true){
   if(!this.active)return
-  this.resize();this.world.update(p);this.updateRain(dt)
+  this.resize();this.world.update(p,driving);this.updateRain(dt)
   const wantedFov=driving?(this.camera.aspect<.75?65:57):(this.camera.aspect<.75?72:66);const nextFov=this.camera.fov+(wantedFov-this.camera.fov)*(1-Math.exp(-6*Math.max(.016,dt)));if(Math.abs(nextFov-this.camera.fov)>.03){this.camera.fov=nextFov;this.camera.updateProjectionMatrix()}
   if(rawDt>0&&rawDt<.5){
    const ms=rawDt*1000;this.smoothFrame=this.smoothFrame*.95+ms*.05

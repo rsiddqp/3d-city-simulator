@@ -1,3 +1,4 @@
+import {parks} from './skating.ts'
 import * as THREE from 'three'
 import type { MapGeoJSONFeature } from 'maplibre-gl'
 import { distance, move, type Location } from './geo.ts'
@@ -6,7 +7,7 @@ import { TrafficSimulation,type ActivitySample } from './traffic-sim.ts'
 import type {CityDetail} from './city-detail'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 export type ActorKind='pedestrian'|'car'|'tram'
-export type StreetSegment={a:Location;b:Location;length:number;heading:number;kind:'road'|'path'|'rail';width:number;key:string;oneway?:boolean}
+export type StreetSegment={a:Location;b:Location;length:number;heading:number;kind:'road'|'path'|'rail';width:number;key:string;oneway?:boolean;bridge?:boolean}
 export type ActorRoute={segment:StreetSegment;kind:ActorKind;along:number;direction:1|-1;offset:number;speed:number;phase:number;style:number}
 const roadWidths:Record<string,number>={motorway:16,trunk:16,primary:13,secondary:13,tertiary:10,minor:8,street:8,street_limited:8,service:4,track:3}
 const random=(seed:number)=>{const n=Math.sin(seed*91.775+0.37)*43758.5453;return n-Math.floor(n)}
@@ -14,19 +15,19 @@ export function streetSegments(features:MapGeoJSONFeature[],p:Location,radius=17
  const result:StreetSegment[]=[],seen=new Set<string>()
  for(const f of features){
   const g=f.geometry,cls=String(f.properties?.class),sub=String(f.properties?.subclass)
-  if(f.properties?.brunnel==='tunnel'||f.properties?.brunnel==='bridge')continue
+  if(f.properties?.brunnel==='tunnel')continue
   const kind=roadWidths[cls]?'road':['path','pedestrian'].includes(cls)?'path':cls==='transit'&&['tram','light_rail'].includes(sub)?'rail':undefined
   if(!kind)continue
   const lines=g.type==='LineString'?[g.coordinates]:g.type==='MultiLineString'?g.coordinates:[]
   for(const line of lines)for(let i=1;i<line.length;i++){
    const backwards=String(f.properties?.oneway)==='-1',from=backwards?line[i]:line[i-1],to=backwards?line[i-1]:line[i]
    const a={lng:from[0],lat:from[1]},b={lng:to[0],lat:to[1]},length=distance(a,b)
-   if(length<1.5||!Number.isFinite(length))continue
+   if(length<.1||!Number.isFinite(length))continue
    const middle={lng:(a.lng+b.lng)/2,lat:(a.lat+b.lat)/2}
    if(distance(p,middle)>radius+length/2)continue
    const key=[a.lng.toFixed(5)+','+a.lat.toFixed(5),b.lng.toFixed(5)+','+b.lat.toFixed(5)].sort().join(':')+kind
    if(seen.has(key))continue;seen.add(key)
-   result.push({a,b,length,heading:bearing(a,b),kind,width:roadWidths[cls]||2,key,oneway:backwards||f.properties?.oneway===true||f.properties?.oneway===1||f.properties?.oneway==='1'||f.properties?.oneway==='yes'})
+   result.push({a,b,length,heading:bearing(a,b),kind,bridge:f.properties?.brunnel==='bridge',width:roadWidths[cls]||(cls==='pedestrian'?4:2),key,oneway:backwards||f.properties?.oneway===true||f.properties?.oneway===1||f.properties?.oneway==='1'||f.properties?.oneway==='yes'})
   }
  }
  return result.map(s=>({s,d:distance(p,{lng:(s.a.lng+s.b.lng)/2,lat:(s.a.lat+s.b.lat)/2})})).sort((a,b)=>a.d-b.d).map(v=>v.s)
@@ -184,6 +185,7 @@ export class CityTraffic {
   }
   for(const a of this.sim.actors){
    const pt=a.position
+   if(!this.playerCar&&a.kind==='car'&&a.leg.edge.segment.bridge&&distance(pt,parks[1].location)<25)continue
    const metres=distance(p,pt);if(metres>(a.kind==='pedestrian'?220:400))continue
    const x=(pt.lng-p.lng)*111195*Math.cos(p.lat*Math.PI/180),z=-(pt.lat-p.lat)*111195
    const ang=-a.heading*Math.PI/180

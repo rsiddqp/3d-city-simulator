@@ -28,7 +28,7 @@ export class StreetFurniture {
     add('shelterPole',new THREE.CylinderGeometry(.045,.045,2.4,6),0x42575b)
     add('shelterBench',new THREE.BoxGeometry(1.8,.11,.42),0x997f61)
   }
-  receive(features:MapGeoJSONFeature[],p:Location){
+  receive(features:MapGeoJSONFeature[],p:Location,occupied:(p:Location)=>boolean){
     const unique=new Set<string>();const points:Item[]=[]
     for(const f of features){
       const sub=f.properties?.subclass
@@ -36,7 +36,7 @@ export class StreetFurniture {
       if(!kind||f.geometry.type!=='Point')continue
       const [lng,lat]=f.geometry.coordinates
       const key=kind+':'+lng.toFixed(5)+':'+lat.toFixed(5)
-      if(unique.has(key))continue;unique.add(key);points.push({lng,lat,kind})
+      if(occupied({lng,lat})||unique.has(key))continue;unique.add(key);points.push({lng,lat,kind})
     }
     this.points=points;this.anchor=undefined;this.update(p)
   }

@@ -124,3 +124,43 @@
 @media(max-width:650px){
  #app.driving .wiki-panel:not(.collapsed){max-height:clamp(110px,calc(100% - 480px),45vh)}
 }
+
+/* Keep the pins toggle reachable even when the guide is closed. */
+#pins-btn[aria-pressed=true]{background:#abf2cd;color:#103a32}
+.wheel,.pedals,#app:not(.skating) [data-key=j],#app.driving :is(.dpad,.orbit),#app.aerial .touch-controls{display:none}
+#app.driving .wheel,#app.driving .pedals{display:flex;align-items:center}
+#app .touch-controls{align-items:flex-end;user-select:none;-webkit-user-select:none}
+.touch-controls button,.wheel{touch-action:none;-webkit-touch-callout:none}
+.wheel{pointer-events:auto;width:min(40vw,210px);height:65px;position:relative;justify-content:space-between;padding:0 9px;border:1px solid #ffffff47;background:#102128de;border-radius:36px;font-size:12px;color:#d3eee9}
+.wheel i{position:absolute;left:50%;margin-left:-22px;transform:translateX(var(--dx,0px));background:#beebdb;color:#132c2e;border-radius:50%;display:grid;place-items:center;width:44px;height:44px;font:700 22px sans-serif}
+.pedals{gap:5px}
+#app .pedals button{font:700 11px sans-serif;height:66px;width:clamp(41px,12vw,64px);border-radius:15px}
+#app .pedals button:nth-child(2){background:#792f34ed;border-color:#ff9994}
+#app .pedals button:last-child{background:#145444ed;border-color:#83ecc2;height:80px}
+#app .pedals button.active{background:#d6fff0;color:#133636;transform:scale(.95)}
+.skating .orbit{display:grid;grid-template-columns:repeat(2,52px);gap:5px}
+.skating .orbit button{width:52px;font:700 11px sans-serif}
+.skating .orbit [data-key=j]{grid-area:2/2;color:#aeffda}
+.skating .orbit [data-key=shift]{grid-area:2/1}
+@media(max-width:850px){
+ #app .brand div,#app .top-actions .status,#app .top-actions .icon-btn span{display:none}
+ #app .top-actions{gap:4px}
+ #app .top-actions .icon-btn{min-width:34px;padding:8px 6px}
+}
+@media(max-width:380px){#app .brand{display:none}#app .top-actions{width:100%;justify-content:space-between}}
+@media(pointer:coarse) and (min-width:651px){
+ #app .touch-controls{bottom:max(22px,env(safe-area-inset-bottom))}
+ #app .drive-panel,#app .minimap{bottom:132px}
+ #app .bottom{display:none}
+}
+@media(max-height:500px) and (pointer:coarse){
+ #app .minimap,#app .location,#app .interact-place{display:none}
+ #app .drive-panel{left:15px;right:auto;bottom:125px;width:130px}
+}
+#place-direction{color:var(--mint);font:700 20px sans-serif;flex:none}
+#app .interact-place.directional kbd{display:none}
+@media(max-width:650px){
+ #app.native-driving .interact-place.directional{top:27%;bottom:auto;left:auto;right:10px;transform:none;max-width:49%;padding:7px 9px}
+ #app.native-driving .wiki-panel:not(.collapsed)~.interact-place{display:none}
+ #app.native-driving .toast{bottom:19%;pointer-events:none}
+}

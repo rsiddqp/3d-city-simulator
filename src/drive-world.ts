@@ -1,3 +1,5 @@
+import {features,parks} from './skating'
+import {laneIndex} from './driving'
 import * as THREE from 'three'
 import type {MapGeoJSONFeature} from 'maplibre-gl'
 import {distance,type Location} from './geo'
@@ -228,7 +230,11 @@ export class DriveWorld{
   for(const f of data.buildings){
    yield
    if(f.properties?.hide_3d===true)continue
-   const measured=!!f.properties?.measured,h=Math.max(measured?.35:3,Math.min(350,Number(f.properties?.render_height)||8)),base=Math.max(0,Math.min(h-.1,Number(f.properties?.render_min_height)||0)),landmark=String(f.properties?.landmark||'')
+   // These two measured sections intersect elevated road decks in the
+   // 2023 inventory. Preserve overhead clearance in the flat driving scene.
+   const structure=f.properties?.structure_id
+   if(structure===811161)continue
+   const measured=!!f.properties?.measured,h=Math.max(measured?.35:3,Math.min(350,Number(f.properties?.render_height)||8)),base=Math.max(structure===817439?6:0,Math.min(h-.1,Number(f.properties?.render_min_height)||0)),landmark=String(f.properties?.landmark||'')
    for(const poly of polygons(f)){
     const rings=poly.map(r=>converted(r,position)).filter(r=>r.length>=3)
     if(!rings.length||!polyNear(rings[0],radius))continue
@@ -325,13 +331,68 @@ export class DriveWorld{
    const y=[-.092,-.035,-.020,-.040,-.026,-.043,-.088][s.kind]
    polygonSurface(batches[key],rings,y,white,s.kind===1?3:4)
   }
+  // Graham Street is underneath a road bridge. Keep that layer separate
+  // so its obstacles never appear on the carriageway in driving mode.
+  const underpass=new THREE.Group()
+  // Compact skate plazas. Keep the obstacles in the terrain batches, without
+  // adding a draw call per ledge. Coordinates match the physics rectangles.
+  for(const park of parks){
+   const centre=local(position,park.location)
+   if(centre.length()>radius+30)continue
+   const parts={sidewalk:batch(),rail:batch(),curb:batch()}
+   const box=(b:Batch,x:number,z:number,w:number,d:number,base:number,h:number)=>{
+    const v=(i:number,j:number,y:number)=>new THREE.Vector3(centre.x+x+i*w/2,y,centre.z+z+j*d/2)
+    const ring=(y:number)=>[v(-1,-1,y),v(-1,1,y),v(1,1,y),v(1,-1,y)]
+    const lo=ring(base),hi=ring(h)
+    quad(b,hi[0],hi[1],hi[2],hi[3])
+    for(let i=0;i<4;i++){const j=(i+1)%4;quad(b,lo[i],lo[j],hi[j],hi[i])}
+   }
+   strip(parts.sidewalk,centre.clone().add(new THREE.Vector3(-13,0,0)),centre.clone().add(new THREE.Vector3(13,0,0)),16,-.004)
+   for(const {x,z,width:w,depth:d,height:h} of features){
+    if(w<.3){
+     for(const side of [-1,1])box(parts.rail,x,z+side*1.6,.07,.07,0,h)
+     box(parts.rail,x,z,.1,d,h-.09,h)
+    }else{
+     box(parts.curb,x,z,w,d,0,h-.035)
+     box(parts.rail,x,z,w+.03,d+.03,h-.035,h)
+    }
+   }
+   for(const [key,b] of Object.entries(parts)){
+    const m=materialMesh(b,this.materials[key])
+    if(m){m.name=park.id;underpass.add(m)}
+   }
+  }
   const roads=streetSegments(data.transport,position,radius+100)
+  const inLane=laneIndex(roads)
   const joins=new Set<string>()
   for(const r of roads){
    yield
    const a=local(position,r.a),c=local(position,r.b)
    if(!segmentNear(a,c,radius))continue
    const len=a.distanceTo(c),dir=c.clone().sub(a).normalize()
+   if(r.bridge&&r.kind!=='rail'){
+    const road=r.kind==='road',half=r.width/2+(road?1.8:0)
+    strip(batches.sidewalk,a,c,half*2,-.026)
+    if(road)strip(batches.road,a,c,r.width,-.019,0,3)
+    for(const pt of [a,c]){
+     disc(batches.sidewalk,pt,half,-.026)
+     if(road)disc(batches.road,pt,r.width/2,-.019,white,3)
+    }
+    // Continuous rim with small uprights. Omit inner fences on divided spans.
+    for(const side of [-1,1]){
+     const n=new THREE.Vector3(-dir.z,0,dir.x).multiplyScalar(side*half)
+     const start=a.clone().add(n),end=c.clone().add(n)
+     const midpoint=start.clone().lerp(end,.5)
+     if(distance(r.a,parks[1].location)<70||road&&inLane({lng:position.lng+midpoint.x/(metres*Math.cos(position.lat*Math.PI/180)),lat:position.lat-midpoint.z/metres}))continue
+     strip(batches.curb,start,end,.23,.08)
+     strip(batches.rail,start,end,.12,1.05)
+     for(let t=0;t<len;t+=3){
+      const base=start.clone().addScaledVector(dir,t),other=base.clone().addScaledVector(dir,.09)
+      quad(batches.rail,base,other,other.clone().setY(1.05),base.clone().setY(1.05))
+     }
+    }
+    if(!road)continue
+   }
    if(r.kind==='path'){if(!data.detail?.sidewalk({lng:(r.a.lng+r.b.lng)/2,lat:(r.a.lat+r.b.lat)/2}))strip(batches.path,a,c,r.width+1.4,-.154,0,4);continue}
    if(r.kind==='rail'){
     for(const side of [-.66,.66])strip(batches.rail,a,c,.115,-.008,side,5)
@@ -339,7 +400,7 @@ export class DriveWorld{
     continue
    }
    const surveyed=!!data.detail?.road({lng:(r.a.lng+r.b.lng)/2,lat:(r.a.lat+r.b.lat)/2})
-   if(!surveyed){strip(batches.sidewalk,a,c,r.width+4.6,-.15,0,4)
+   if(!r.bridge&&!surveyed){strip(batches.sidewalk,a,c,r.width+4.6,-.15,0,4)
    strip(batches.road,a,c,r.width,-.095,0,3)
    for(const pt of [a,c]){
     const id=pt.x.toFixed(0)+','+pt.z.toFixed(0)+','+r.width
@@ -358,16 +419,17 @@ export class DriveWorld{
    }}
   }
   // Build new static buffers first; swap atomically to avoid blank frames.
-  const next=new THREE.Group()
+  const next=new THREE.Group();next.add(underpass)
   let committed=false
   try{
    for(const [key,b] of Object.entries(batches)){yield;const mesh=materialMesh(b,this.materials[key]);if(mesh){if(key==='shadow')mesh.renderOrder=2;next.add(mesh)}}
-   if(!next.children.length)return
+   if(next.children.length===1&&!underpass.children.length)return
   this.group.remove(this.terrain);this.terrain.traverse(o=>{if(o instanceof THREE.Mesh)o.geometry.dispose()});this.terrain=next;this.group.add(next)
   this.anchor={...position};this.lastBuild=performance.now();this.requested=undefined;committed=true
   }finally{if(!committed)next.traverse(o=>{if(o instanceof THREE.Mesh)o.geometry.dispose()})}
  }
- update(position:Location){
+ update(position:Location,driving=false){
+  for(const part of this.terrain.children[0]?.children??[])if(part.name==="skate:graham")part.visible=!driving
   this.landmarks.update(position)
   const water=(this.materials.water as THREE.MeshStandardMaterial).map;if(water){const t=performance.now()*.000006;water.offset.set(t%1,(t*.67)%1)}
   if(this.anchor){const v=local(position,this.anchor);this.terrain.position.set(v.x,0,v.z);this.ground.position.set(v.x,-.21,v.z)}

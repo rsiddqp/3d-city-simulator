@@ -80,3 +80,21 @@ export function exitPosition(car:VehicleState,blocked:(p:Location)=>boolean,road
  const safe=candidates.filter(x=>inBounds(x)&&!blocked(x))
  return safe.find(x=>!isRoad(x,roads))||safe[0]
 }
+
+// Cache nearby segments once per geography refresh for prop and signal placement.
+export function laneIndex(segments:StreetSegment[]){
+ const cells=new Map<string,StreetSegment[]>(),cell=(v:number)=>Math.floor(v*2500)
+ for(const s of segments){
+  if(s.kind==='path')continue
+  const pad=(s.width/2+2)/87000
+  for(let x=cell(Math.min(s.a.lng,s.b.lng)-pad);x<=cell(Math.max(s.a.lng,s.b.lng)+pad);x++)
+   for(let y=cell(Math.min(s.a.lat,s.b.lat)-pad);y<=cell(Math.max(s.a.lat,s.b.lat)+pad);y++){
+    const key=x+':'+y,list=cells.get(key)||[]
+    list.push(s);cells.set(key,list)
+   }
+ }
+ return (p:Location)=>!!cells.get(cell(p.lng)+':'+cell(p.lat))?.some(s=>roadDistance(p,s)<s.width/2+.55)
+}
+export function onDeck(p:Location,bridges:StreetSegment[],vehicle=false){
+ return bridges.some(s=>s.bridge&&s.kind!=='rail'&&(!vehicle||s.kind==='road')&&roadDistance(p,s)<=s.width/2+(s.kind==='road'&&!vehicle?1.8:0))
+}

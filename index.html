@@ -7,8 +7,8 @@
   <meta name="description" content="Explore Melbourne on foot or by car in an interactive, live geography-powered city simulator.">
   <title>Unwalked — Melbourne</title>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
-  <script type="module" crossorigin src="./assets/index-Dr5ZRSzp.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-DWqsJBag.css">
+  <script type="module" crossorigin src="./assets/index-C6JvxUAA.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-Bf3EWpgW.css">
 </head>
 <body>
   <main id="app">
@@ -19,6 +19,7 @@
       <div class="brand"><span class="brand-mark" aria-hidden="true">↗</span><div><h1>unwalked<span>.</span></h1><p>Melbourne, Australia</p></div></div>
       <div class="top-actions">
         <div class="status" id="map-status" role="status"><i></i><span>Loading city</span></div>
+        <button id="pins-btn" class="icon-btn" aria-label="Place pointers" aria-pressed="true" title="Hide place pointers (L)">⚑ <span>Pins</span></button>
         <button id="toggle-view" class="icon-btn" title="Switch to aerial view" aria-label="Switch to aerial view">⌗ <span>Map</span></button>
         <button id="car-btn" class="icon-btn car-btn" title="Cycle transport: summon car, skateboard, walk (G)" hidden>▰ <span>Summon car</span></button>
         <button id="camera-btn" class="icon-btn" title="Switch walking camera distance" aria-label="Switch walking camera distance">◉ <span>View</span></button>
@@ -60,7 +61,7 @@
         <div class="wiki-footer"><span>Powered by Wikipedia</span><button id="refresh-wiki" class="text-button">Refresh ↻</button></div>
       </div>
     </aside>
-    <button id="interact-place" class="interact-place hud-panel" hidden><kbd>F</kbd><span><small>INSPECT PLACE</small><strong id="interact-name"></strong></span></button>
+    <button id="interact-place" class="interact-place hud-panel" hidden><i id="place-direction" hidden>↑</i><kbd>F</kbd><span><small>INSPECT PLACE</small><strong id="interact-name"></strong></span></button>
     <button id="activity-pill" class="activity-pill hud-panel" title="Show city activity"><span class="pulse-dot"></span><span id="activity-pill-text">City activity · loading</span><span>›</span></button>
     <section id="navigation-guide" class="navigation-guide hud-panel" hidden aria-label="Selected landmark direction"><span id="guide-arrow" class="guide-arrow">↑</span><div><strong id="guide-name"></strong><small id="guide-distance"></small></div><button id="clear-guide" aria-label="Stop tracking place">×</button></section>
     <button id="minimap-btn" class="minimap hud-panel" title="Open aerial map" aria-label="Open aerial map"><canvas id="mini-map" width="240" height="240"></canvas><span>LOCAL MAP <b>↗</b></span></button>
@@ -76,20 +77,26 @@
       <button id="reset-btn" class="hud-panel reset-btn" title="Return to Flagstaff Gardens">↺ <span>Reset</span></button>
     </footer>
     <section class="touch-controls" aria-label="Touch movement controls">
+      <div class="wheel" id="steer" aria-label="Slide left or right to steer">◀<i>↔</i>▶</div>
+      <div class="pedals">
+        <button data-key="s" aria-label="Reverse">REV</button>
+        <button data-key=" " aria-label="Brake">STOP</button>
+        <button data-key="w" aria-label="Accelerate">GO</button>
+      </div>
       <div class="dpad">
         <button data-key="w" class="up" aria-label="Walk forward">▲</button>
         <button data-key="a" class="left" aria-label="Walk left">◀</button>
         <button data-key="s" class="down" aria-label="Walk backward">▼</button>
         <button data-key="d" class="right" aria-label="Walk right">▶</button>
       </div>
-      <div class="orbit"><button data-key="q" aria-label="Orbit left">↶</button><button data-key="e" aria-label="Orbit right">↷</button><button data-key="shift" aria-label="Run">RUN</button></div>
+      <div class="orbit"><button data-key="j" aria-label="Jump">JUMP</button><button data-key="q" aria-label="Orbit left">↶</button><button data-key="e" aria-label="Orbit right">↷</button><button data-key="shift" aria-label="Run">RUN</button></div>
     </section>
     <div id="toast" class="toast" role="status" hidden></div>
     <dialog id="help">
       <form method="dialog">
         <div class="eyebrow">UNWALKED / MELBOURNE</div><h2>Explore at your own pace.</h2>
         <p>Walk, skateboard or drive through a real map of Melbourne. Discover historical places and stories as you approach them.</p>
-        <ul><li>WASD or arrow keys — walk</li><li>Q/E or drag the city — orbit camera</li><li>Shift — run</li><li>G or transport button — summon a nearby car and enter automatically; press again to brake and switch to skateboard; press again to walk. Shift+G equips a skateboard directly from walking. If no safe road is available, use the skateboard. Skateboard: WASD to coast, Shift to push faster, Space to brake.</li><li>While driving: W/S accelerate, brake and reverse; A/D steer; Space or Shift brakes; R repairs when stationary. Traffic signals and collisions are simulated.</li><li>M — aerial map, click to relocate</li><li>C — switch close and wider walking camera</li><li>Places — find shops, restaurants, attractions and services. Select a world pointer or Track a place to follow its direction. L toggles pointers. Filter Events for current and upcoming listings (check source for times).</li><li>Activity — current model weather, measured pedestrian and hourly road-user counts, Google Maps traffic link and source timestamps.</li><li>F — interact with the nearest visible place.</li><li>On mobile — hold the direction buttons</li></ul>
+        <ul><li>WASD or arrow keys — walk</li><li>Q/E or drag the city — orbit camera</li><li>Shift — run</li><li>G or transport button — summon a nearby car and enter automatically; press again to brake and switch to skateboard; press again to walk. Shift+G equips a skateboard directly from walking. If no safe road is available, use the skateboard. Skateboard: WASD to coast, Shift to push faster, Space to brake, J to jump. Search for Skate Park in Places to find both parks.</li><li>While driving: W/S accelerate, brake and reverse; A/D steer; Space or Shift brakes; R repairs when stationary. Traffic signals and collisions are simulated.</li><li>M — aerial map, click to relocate</li><li>C — switch close and wider walking camera</li><li>Places — find shops, restaurants, attractions and services. Select a world pointer or Track a place to follow its direction. L toggles pointers. Filter Events for current and upcoming listings (check source for times).</li><li>Activity — current model weather, measured pedestrian and hourly road-user counts, Google Maps traffic link and source timestamps.</li><li>F — interact with the nearest visible place.</li><li>On mobile — slide the left thumb to steer and hold GO, STOP or REV with the right thumb. On a skateboard use PUSH and JUMP</li></ul>
         <p class="muted">This is a stylised 3D simulation. Traffic drives on the left and follows simulated intersection signals; pedestrian collisions are non-graphic. Street textures, markings, lamps and façades are illustrative, not surveyed. Shop data, sensor counts and Wikipedia come from public sources. CBD geometry uses the City of Melbourne 2023 building and road-surface inventories; signal locations use Transport Victoria data. Individual people, cars and trams are simulated; hours and trading status are not verified. Local solar time controls daylight. Open-Meteo provides model weather; stale readings are identified and do not control rain.</p>
         <button class="primary">Start exploring</button>
       </form>

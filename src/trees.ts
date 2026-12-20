@@ -40,12 +40,14 @@ export class StreetTrees {
       return this.trees.length
     }catch(e){console.warn('Tree snapshot unavailable',e);return 0}
   }
+  private occupied=(p:Location)=>false
+  setLanes(check:(p:Location)=>boolean){this.occupied=check;this.dirty=true}
   update(position:Location){
     if(this.dirty||!this.anchor||distance(this.anchor,position)>100){
       this.anchor={...position};this.dirty=false
       const candidates:Tree[]=[]
       for(let x=this.cell(position.lng)-2;x<=this.cell(position.lng)+2;x++)for(let y=this.cell(position.lat)-2;y<=this.cell(position.lat)+2;y++)candidates.push(...this.cells.get(x+':'+y)||[])
-      const nearby=candidates.map(t=>({t,d:distance(position,t)})).filter(x=>x.d<340).sort((a,b)=>a.d-b.d).slice(0,this.max)
+      const nearby=candidates.map(t=>({t,d:distance(position,t)})).filter(x=>x.d<340&&!this.occupied(x.t)).sort((a,b)=>a.d-b.d).slice(0,this.max)
       nearby.forEach(({t},i)=>{
         const {x,z}=offset(position,t), h=t.height, radius=Math.max(0.7,h*0.25)
         this.matrix.position.set(x,h*0.28,z);this.matrix.scale.set(h*0.14,h*0.56,h*0.14);this.matrix.rotation.set(0,t.lng*1000,0);this.matrix.updateMatrix();this.trunk.setMatrixAt(i,this.matrix.matrix)

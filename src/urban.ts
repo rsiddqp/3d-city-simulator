@@ -32,11 +32,6 @@ export class UrbanDetail {
   add('seam',new THREE.BoxGeometry(1,1,1),0x777d79,1400,new THREE.MeshBasicMaterial({color:0x747875,transparent:true,opacity:.36,depthWrite:false}))
   add('kerb',new THREE.BoxGeometry(1,1,1),0xb4b4ae,500)
   add('crossing',new THREE.BoxGeometry(1,1,1),0xe8e7de,180)
-  add('signalPole',new THREE.CylinderGeometry(.06,.08,1,8),0xb7a765,80)
-  add('signalBox',new THREE.BoxGeometry(1,1,1),0x20272b,80)
-  add('red',new THREE.SphereGeometry(.09,8,6),0x6a2622,80)
-  add('amber',new THREE.SphereGeometry(.09,8,6),0x785e24,80)
-  add('green',new THREE.SphereGeometry(.09,8,6),0x4b8d69,80)
   const canvas=document.createElement('canvas');canvas.width=canvas.height=128;const ctx=canvas.getContext('2d')!
   // Low-opacity aggregate grain; the map underneath retains its real road markings.
   for(let i=0;i<6200;i++){const v=hash(i+1);ctx.fillStyle=v>.52?'rgba(232,232,219,.09)':'rgba(20,24,25,.13)';ctx.fillRect(hash(i+10000)*128,hash(i+25000)*128,1+hash(i+30000),1)}
@@ -51,7 +46,7 @@ export class UrbanDetail {
   this.meshes.lampPool.visible=night>.08
   ;(this.meshes.lampPool.material as THREE.MeshBasicMaterial).opacity=night*.83
  }
- setDriving(driving:boolean){this.driving=driving;this.meshes.grain.visible=!driving;this.meshes.kerb.visible=!driving;for(const [k,m] of Object.entries(this.meshes))if(k.startsWith("signal")||["red","amber","green"].includes(k))m.visible=false}
+ setDriving(driving:boolean){this.driving=driving;this.meshes.grain.visible=!driving;this.meshes.kerb.visible=!driving}
  receive(roads:StreetSegment[],p:Location,blocked:(p:Location)=>boolean){
   if(this.anchor&&distance(p,this.anchor)<110)return
   if(!roads.length)return
@@ -98,12 +93,6 @@ export class UrbanDetail {
     crossings.push(end)
     // Representative intersection markings, not a surveyed crossing inventory.
     for(let x=-r.width/2+.7;x<r.width/2-.3;x+=.85)add('crossing',move(center,inside+90,x),-.061,inside,.43,.009,2.1)
-    for(const side of [-1,1]){
-     const point=move(center,inside+side*90,r.width/2+1.15)
-     if(blocked(point)||nearby(point).some(s=>s!==r&&segmentHits(point,s,0)))continue
-     add('signalPole',point,1.65,inside,1,3.3,1);add('signalBox',point,2.88,inside,.26,.65,.22)
-     const face=move(point,inside,.15);add('red',face,3.07,inside);add('amber',face,2.88,inside);add('green',face,2.69,inside)
-    }
    }
   }
   const counts:Record<string,number>={}
