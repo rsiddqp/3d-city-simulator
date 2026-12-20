@@ -35,3 +35,12 @@ In the GitHub repository, go to **Settings → Pages → Build and deployment �
 - Early prototype: stylised extrusions rather than photogrammetry; collision only checks loaded building footprints (not pedestrians, vehicles, water or every obstacle). Aerial relocation may rely on incomplete footprints until relevant tiles load.
 - Map and live Wiki APIs require internet access and can fail or be rate limited. The app uses an offline starter list for the Wiki panel; it does not ship offline map tiles.
 - No secrets, paid APIs, analytics, dedicated backend or database. Public service availability/terms can change.
+
+## Street navigation upgrade
+- The wide third-person camera is now the default; press C or use View to switch to a closer position.
+- Streets, paths, curbs and illustrative lane markings use approximate metre-based widths derived from OpenStreetMap transportation classes (these are not surveyed curb or lane geometries).
+- The minimap is drawn locally from loaded vector-tile road/building/park/water features. It stays north-up and displays the player heading, recently travelled trail, and tracked Wiki landmark.
+- Use Track on a nearby story for a straight-line compass direction and distance. It is **not** turn-by-turn pedestrian routing.
+- Building colours use OSM colour attributes when available and a height-based palette otherwise.
+- Tram/bus stops, bins, bollards, fountains and shelters use mapped OSM point locations; meshes are stylised representations, not exact street furniture designs.
+- **Trees:** the world contains a compact snapshot of 23,636 locations from the [City of Melbourne Trees, with species and dimensions (Urban Forest)](https://data.melbourne.vic.gov.au/explore/dataset/trees-with-species-and-dimensions-urban-forest/information/) dataset (CC BY, City of Melbourne; snapshot retrieved December 2026). Positions are quantised to approximately one metre; appearance and height are inferred, not survey measurements. Only nearby trees are instanced for performance. Refresh the snapshot with `python scripts/update-trees.py` when needed.

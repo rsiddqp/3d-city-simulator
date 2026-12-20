@@ -1,6 +1,9 @@
 import * as THREE from 'three'
 import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethod, type Map } from 'maplibre-gl'
 import type { Location } from './geo'
+import { StreetTrees } from './trees'
+import { StreetFurniture } from './furniture'
+import type { MapGeoJSONFeature } from 'maplibre-gl'
 export class AvatarLayer implements CustomLayerInterface {
   id = 'walking-avatar'
   type = 'custom' as const
@@ -9,6 +12,8 @@ export class AvatarLayer implements CustomLayerInterface {
   private renderer?: THREE.WebGLRenderer
   private camera = new THREE.Camera()
   private scene = new THREE.Scene()
+  private trees = new StreetTrees()
+  private furniture = new StreetFurniture()
   private avatar = new THREE.Group()
   private body = new THREE.Group()
   private legs: THREE.Group[] = []
@@ -46,16 +51,17 @@ export class AvatarLayer implements CustomLayerInterface {
     // A small ground ring maintains player visibility at wider camera distances.
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.55,0.69,40), new THREE.MeshBasicMaterial({ color: 0x1e9278, side: THREE.DoubleSide, transparent:true,opacity:0.8 }))
     ring.rotation.x = -Math.PI/2; ring.position.y = 0.025; this.avatar.add(ring)
-    this.scene.add(this.avatar, new THREE.HemisphereLight(0xffffff,0x748678, 2.1))
+    this.scene.add(this.trees.group, this.furniture.group, this.avatar, new THREE.HemisphereLight(0xffffff,0x748678, 2.1))
     const light = new THREE.DirectionalLight(0xfff3dc,2.1); light.position.set(5,10,-7); this.scene.add(light)
   }
   onAdd(map: Map, gl: WebGLRenderingContext | WebGL2RenderingContext) {
     this.map = map
     this.renderer = new THREE.WebGLRenderer({canvas:map.getCanvas(), context:gl as WebGL2RenderingContext,antialias:true})
     this.renderer.autoClear = false
+    void this.trees.load().then(()=>{this.trees.update(this.position);map.triggerRepaint()})
   }
   update(position: Location, heading: number, walking: boolean, running: boolean, delta: number) {
-    this.position = position; this.heading = heading; this.walking = walking; this.running = running
+    this.position = position; this.trees.update(position); this.furniture.update(position); this.heading = heading; this.walking = walking; this.running = running
     if (walking) this.step += delta * (running ? 12 : 8)
     const stride = walking ? Math.sin(this.step) * (running ? 0.7 : 0.48) : 0
     this.legs[0].rotation.x = stride; this.legs[1].rotation.x = -stride
@@ -64,6 +70,8 @@ export class AvatarLayer implements CustomLayerInterface {
     this.avatar.rotation.y = -heading * Math.PI / 180
     if (this.walking) this.map?.triggerRepaint()
   }
+  setFurniture(features:MapGeoJSONFeature[]) { this.furniture.receive(features,this.position);this.map?.triggerRepaint() }
+  setWorldDetail(visible:boolean) { this.trees.setVisible(visible);this.furniture.group.visible=visible; this.map?.triggerRepaint() }
   render(_gl: WebGLRenderingContext | WebGL2RenderingContext, matrix: Parameters<CustomRenderMethod>[1]) {
     if(!this.renderer) return
     const c = MercatorCoordinate.fromLngLat(this.position, 0.18)

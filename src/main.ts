@@ -2,14 +2,20 @@ import maplibregl, { type MapGeoJSONFeature } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import './style.css'
 import { AvatarLayer } from './avatar'
-import { START, BOUNDS, cardinal, direction, distance, formatDistance, inBounds, inPolygon, move, type Location } from './geo'
-import { getWiki, nearest, starterPlaces, type WikiResult } from './wiki'
+import { START, START_HEADING, BOUNDS, cardinal, direction, distance, formatDistance, inBounds, inPolygon, move, type Location } from './geo'
+import { getWiki, nearest, starterPlaces, type WikiResult, type Landmark } from './wiki'
+import { installStreetStyle, setStreetDetail } from './street-style'
+import { NavigationMap, bearing } from './navigation'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 let map: maplibregl.Map
 let avatar: AvatarLayer
-let position: Location = {...START}, cameraHeading = 0, playerHeading = 0, walked = 0
-let ready = false, overview = false, wiki = starterPlaces(START)
+let position: Location = {...START}, cameraHeading = START_HEADING, playerHeading = START_HEADING, walked = 0
+let ready = false, overview = false, wideView = true, wiki = starterPlaces(START)
+let navigation: NavigationMap | undefined, lastNavData=0
+let target: Landmark | undefined
+let lastStreetLabels=0
+let trail:Location[]=[{...START}]
 let wikiAt: Location | undefined, lastWiki = 0, loadingWiki = false, activeWiki: AbortController | undefined
 let lastHud = 0, lastBuildings = 0, buildings: MapGeoJSONFeature[] = []
 let lastFrame = performance.now(), toastTimer: number | undefined
@@ -31,17 +37,17 @@ const fatal = (message: string) => {
 const point = () => new maplibregl.LngLat(position.lng, position.lat)
 const follow = () => {
   if(!ready||overview)return
-  const ahead=move(position,cameraHeading,5.5)
+  const ahead=move(position,cameraHeading,wideView?11:5.5)
   // Position the camera physically behind the avatar instead of just tilting a map.
-  let behind=move(position,cameraHeading+180,11)
-  let elevation=6.5
+  let behind=move(position,cameraHeading+180,wideView?22:11)
+  let elevation=wideView?12:6.5
   if(blockAt(behind)){
-    behind=move(position,cameraHeading+180,6)
-    elevation=6.5
+    behind=move(position,cameraHeading+180,wideView?12:6)
+    elevation=wideView?15:8
   }
   if(blockAt(behind)){
-    behind=move(position,cameraHeading+180,2)
-    elevation=8
+    behind=move(position,cameraHeading+180,wideView?8:2)
+    elevation=wideView?24:12
   }
   const camera=map.calculateCameraOptionsFromTo(
     new maplibregl.LngLat(behind.lng,behind.lat),elevation,
@@ -61,11 +67,16 @@ function blockAt(p: Location) {
 function loadBuildings() {
   if(!ready || !map.getSource('openmaptiles'))return
   try { buildings=map.querySourceFeatures('openmaptiles',{sourceLayer:'building'}).filter(f=>f.properties?.hide_3d!==true) } catch {}
+  if(navigation&&(lastNavData===0||performance.now()-lastNavData>2000)){lastNavData=performance.now();navigation.refresh(position);try{avatar.setFurniture(map.querySourceFeatures('openmaptiles',{sourceLayer:'poi'}))}catch{}}
 }
+let markerSignature=''
 function updateWikiMarkers() {
   if (!ready) return
   const source=map.getSource('wiki-places') as maplibregl.GeoJSONSource|undefined
-  source?.setData({type:'FeatureCollection',features:wiki.places.map(p=>({type:'Feature',properties:{title:p.title},geometry:{type:'Point',coordinates:[p.location.lng,p.location.lat]}}))})
+  const visible = nearest(wiki.places,position,240).slice(0,9)
+  if(target && !visible.some(p=>p.id===target?.id)) visible.push({...target,meters:distance(position,target.location)})
+  const signature=visible.map(p=>p.id).join('|')+'|'+(target?.id||'');if(signature===markerSignature)return;markerSignature=signature
+  source?.setData({type:'FeatureCollection',features:visible.map(p=>({type:'Feature',properties:{title:p.title,tracked:p.id===target?.id},geometry:{type:'Point',coordinates:[p.location.lng,p.location.lat]}}))})
 }
 let lastListSignature=''
 function renderWiki(force=false) {
@@ -79,7 +90,7 @@ function renderWiki(force=false) {
   $('discovered').textContent=String(seen.size)
   $('location-name').textContent=location && location.meters<125?location.title:'Melbourne CBD'
   const displayed=places.slice(0,4)
-  const signature=displayed.map(p=>p.id+':'+Math.round(p.meters/5)).join('|')
+  const signature=displayed.map(p=>p.id+':'+Math.round(p.meters/5)).join('|')+'|'+(target?.id||'')
   if(signature===lastListSignature&&!force)return
   lastListSignature=signature
   const list=$('wiki-list'); list.replaceChildren()
@@ -95,7 +106,9 @@ function renderWiki(force=false) {
     row.append(heading,dist)
     const p=document.createElement('p');p.textContent=place.extract
     const a=document.createElement('a');a.href=place.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent='Read on Wikipedia ↗'
-    card.append(row,p,a);list.append(card)
+    const actions=document.createElement('div');actions.className='wiki-actions'
+    const track=document.createElement('button');track.className='track-btn';track.textContent=target?.id===place.id?'Tracked ✓':'Track ↗';track.setAttribute('aria-label','Track '+place.title);track.addEventListener('click',()=>{target=target?.id===place.id?undefined:place;updateWikiMarkers();updateHud();renderWiki(true)})
+    actions.append(a,track);card.append(row,p,actions);list.append(card)
   }
 }
 async function refreshWiki(force=false) {
@@ -127,6 +140,23 @@ function updateHud() {
   $('heading').textContent=cardinal(cameraHeading)+' · '+Math.round(cameraHeading%360)+'°'
   $('compass-arrow').style.transform='rotate('+(-cameraHeading)+'deg)'
   renderWiki()
+  const street=navigation?.street(position)
+  $('street-context').textContent=street?'Nearest street: '+street:'Walk toward a named street'
+  if(navigation&&performance.now()-lastStreetLabels>800){
+    lastStreetLabels=performance.now()
+    const source=map.getSource('city-street-labels') as maplibregl.GeoJSONSource|undefined
+    source?.setData({type:'FeatureCollection',features:navigation.streetLabels(position,cameraHeading)})
+  }
+  const last=trail[trail.length-1]
+  if(!last||distance(last,position)>=5){trail.push({...position});if(trail.length>120)trail.shift()}
+  navigation?.draw(position,cameraHeading,wiki.places,target,trail)
+  const guide=$('navigation-guide');guide.hidden=!target
+  if(target){
+    const d=distance(position,target.location), heading=bearing(position,target.location)
+    $('guide-name').textContent=target.title
+    $('guide-distance').textContent=d<18?'You are nearby':formatDistance(d)+' · '+cardinal(heading)+' · straight line'
+    $('guide-arrow').style.transform='rotate('+((heading-cameraHeading+360)%360)+'deg)'
+  }
 }
 function frame(now: number) {
   const dt=Math.min(0.05,(now-lastFrame)/1000);lastFrame=now
@@ -153,13 +183,15 @@ function frame(now: number) {
     avatar.update(position,playerHeading,moved,running,dt)
     if(turn||moved)follow()
     if(now-lastBuildings>1600){lastBuildings=now;loadBuildings()}
-    if(now-lastHud>300){lastHud=now;updateHud();void refreshWiki()}
+    if(now-lastHud>300){lastHud=now;updateHud();void refreshWiki();updateWikiMarkers()}
   }
   requestAnimationFrame(frame)
 }
 function setOverview(value: boolean) {
   if(!ready)return
-  overview=value;pressed.clear();$('map-tip').hidden=!value
+  overview=value;pressed.clear();$('map-tip').hidden=!value;$('minimap-btn').hidden=value
+  setStreetDetail(map,!value);avatar.setWorldDetail(!value)
+  $('camera-btn').hidden=value
   $('toggle-view').innerHTML=value?'↙ <span>Walk</span>':'⌗ <span>Map</span>'
   $('toggle-view').setAttribute('aria-label',value?'Return to third-person view':'Switch to aerial view')
   if(value){
@@ -170,20 +202,22 @@ function setOverview(value: boolean) {
   }
 }
 function reset() {
-  position={...START};walked=0;cameraHeading=0;playerHeading=0;pressed.clear()
+  position={...START};walked=0;cameraHeading=START_HEADING;playerHeading=START_HEADING;trail=[{...START}];target=undefined;pressed.clear()
   if(overview)setOverview(false)
-  if(ready){avatar.update(position,0,false,false,0);follow();loadBuildings()}
+  if(ready){avatar.update(position,START_HEADING,false,false,0);follow();loadBuildings()}
   wikiAt=undefined;lastWiki=0;updateHud();void refreshWiki(true)
-  notice('Returned to Federation Square')
+  notice('Returned to Flinders Street / Federation Square')
 }
+function switchCamera(){wideView=!wideView;$('camera-btn').innerHTML=wideView?'◉ <span>View</span>':'◉ <span>Close</span>';notice(wideView?'Wide walking camera':'Close walking camera');follow()}
 function installControls() {
   window.addEventListener('keydown',e=>{
     if(e.target instanceof HTMLElement && (e.target.closest('button,a,dialog') || e.target.isContentEditable) && [' ','Enter'].includes(e.key))return
     const key=keyAlias[e.key.toLowerCase()]||e.key.toLowerCase()
-    if(['w','a','s','d','q','e','shift','m'].includes(key)){
+    if(['w','a','s','d','q','e','shift','m','c'].includes(key)){
       if($<HTMLDialogElement>('help').open)return
       e.preventDefault()
       if(key==='m'){if(!e.repeat)setOverview(!overview);return}
+      if(key==='c'){if(!e.repeat&&!overview)switchCamera();return}
       if(!overview)pressed.add(key)
     }
   })
@@ -209,6 +243,9 @@ function installControls() {
   const endDrag=()=>{drag=undefined}
   $('map').addEventListener('pointerup',endDrag);$('map').addEventListener('pointercancel',endDrag);$('map').addEventListener('lostpointercapture',endDrag)
   $('toggle-view').addEventListener('click',()=>setOverview(!overview))
+  $('minimap-btn').addEventListener('click',()=>setOverview(true))
+  $('camera-btn').addEventListener('click',switchCamera)
+  $('clear-guide').addEventListener('click',()=>{target=undefined;updateWikiMarkers();updateHud();renderWiki(true)})
   $('reset-btn').addEventListener('click',reset)
   $('refresh-wiki').addEventListener('click',()=>void refreshWiki(true))
   $('toggle-wiki').addEventListener('click',()=>{
@@ -225,10 +262,10 @@ function initialize() {
   try {
     map=new maplibregl.Map({
       container:'map',style:'https://tiles.openfreemap.org/styles/liberty',
-      center:START,zoom:20.35,pitch:72,maxPitch:80,maxZoom:23,bearing:0,
+      center:START,zoom:20.35,pitch:72,maxPitch:80,maxZoom:23,bearing:START_HEADING,
       maxBounds:[[BOUNDS.minLng,BOUNDS.minLat],[BOUNDS.maxLng,BOUNDS.maxLat]],
       dragPan:false,dragRotate:false,scrollZoom:false,touchZoomRotate:false,doubleClickZoom:false,boxZoom:false,keyboard:false,
-      attributionControl:{compact:true},antialias:true
+      attributionControl:{compact:true,customAttribution:'<a href="https://data.melbourne.vic.gov.au/explore/dataset/trees-with-species-and-dimensions-urban-forest/information/" target="_blank" rel="noopener">City of Melbourne Urban Forest (CC BY)</a>'},antialias:true
     })
   } catch (err) { fatal('This browser could not initialize WebGL. Try a hardware-accelerated browser.');console.error(err);return }
   const timeout=window.setTimeout(()=>{if(!ready)fatal('Map tiles are taking too long to load. Check your connection and try again.')},30000)
@@ -238,15 +275,15 @@ function initialize() {
   })
   map.on('load',()=>{
     clearTimeout(timeout);$('fatal').hidden=true
-    // Style the real OSM buildings for a calm, readable city palette.
-    if(map.getLayer('building-3d')){
-      map.setPaintProperty('building-3d','fill-extrusion-opacity',1)
-      map.setPaintProperty('building-3d','fill-extrusion-color','#d6d7ce')
-    }
-    map.setLight({anchor:'viewport',color:'#fff6e3',intensity:0.42,position:[1.5,205,42]})
+    try {installStreetStyle(map);setStreetDetail(map,true)}catch(error){console.warn('Street detail could not be installed',error)}
+    map.setLight({anchor:'viewport',color:'#fff6e3',intensity:0.5,position:[1.5,205,42]})
     map.addSource('wiki-places',{type:'geojson',data:{type:'FeatureCollection',features:[]}})
-    map.addLayer({id:'wiki-places',type:'circle',source:'wiki-places',paint:{'circle-color':'#228f75','circle-radius':5,'circle-stroke-color':'#ffffff','circle-stroke-width':2,'circle-opacity':0.8}})
-    avatar=new AvatarLayer(position);map.addLayer(avatar)
+    map.addLayer({id:'wiki-places',type:'circle',source:'wiki-places',paint:{'circle-color':['case',['==',['get','tracked'],true],'#efb659','#228f75'],'circle-radius':['case',['==',['get','tracked'],true],8,5],'circle-stroke-color':'#ffffff','circle-stroke-width':2,'circle-opacity':0.9}})
+    if(map.getStyle().glyphs)map.addLayer({id:'wiki-place-names',type:'symbol',source:'wiki-places',minzoom:17,
+      layout:{'text-field':['get','title'],'text-font':['Noto Sans Regular'],'text-size':13,'text-offset':[0,-0.8],'text-anchor':'bottom','text-max-width':12,'text-pitch-alignment':'viewport','text-rotation-alignment':'viewport'},
+      paint:{'text-color':'#eff7ec','text-halo-color':'#244b43','text-halo-width':2}})
+    avatar=new AvatarLayer(position);map.addLayer(avatar);avatar.update(position,playerHeading,false,false,0)
+    navigation=new NavigationMap(map,$<HTMLCanvasElement>('mini-map'))
     ready=true;status('City ready','ready')
     follow();loadBuildings();updateWikiMarkers();updateHud();void refreshWiki(true)
     requestAnimationFrame(frame)
@@ -257,7 +294,7 @@ function initialize() {
     if(!overview||!inBounds(event.lngLat))return
     const candidate={lng:event.lngLat.lng,lat:event.lngLat.lat}
     if(blockAt(candidate)){notice('Choose a street or open space');return}
-    activeWiki?.abort();position=candidate;wikiAt=undefined;lastWiki=0
+    activeWiki?.abort();position=candidate;trail=[{...position}];wikiAt=undefined;lastWiki=0
     setOverview(false);avatar.update(position,playerHeading,false,false,0);follow();updateHud();void refreshWiki(true)
   })
 }

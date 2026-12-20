@@ -1,5 +1,6 @@
 export type Location = { lng: number; lat: number }
-export const START: Location = { lng: 144.96875, lat: -37.81787 }
+export const START_HEADING=70
+export const START: Location = { lng: 144.96805, lat: -37.81736 }
 export const BOUNDS = { minLng: 144.945, maxLng: 144.99, minLat: -37.83, maxLat: -37.798 }
 const R = 6371008.8
 const rad = Math.PI / 180

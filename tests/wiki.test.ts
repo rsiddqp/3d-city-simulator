@@ -24,5 +24,5 @@ test('Wiki fallback is clearly distinguished from live data', async t => {
   t.mock.method(globalThis,'fetch',async()=>{throw new Error('offline')})
   const result=await getWiki(START,true)
   assert.equal(result.source,'starter')
-  assert.equal(nearest(starterPlaces(START).places,START)[0].title,'Federation Square')
+  assert.ok(nearest(starterPlaces(START).places,START).some(p=>p.title==='Federation Square'))
 })
