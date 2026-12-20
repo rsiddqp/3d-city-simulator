@@ -7,8 +7,8 @@
   <meta name="description" content="Explore Melbourne on foot or by car in an interactive, live geography-powered city simulator.">
   <title>Unwalked — Melbourne</title>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
-  <script type="module" crossorigin src="./assets/index-DMPPnnyO.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-DuXPgWZv.css">
+  <script type="module" crossorigin src="./assets/index-CIVWNtZZ.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-CVEK4gKP.css">
 </head>
 <body>
   <main id="app">
@@ -22,6 +22,7 @@
         <button id="toggle-view" class="icon-btn" title="Switch to aerial view" aria-label="Switch to aerial view">⌗ <span>Map</span></button>
         <button id="car-btn" class="icon-btn car-btn" title="Find, enter or exit your car (G)" hidden>▰ <span>Find car</span></button>
         <button id="camera-btn" class="icon-btn" title="Switch walking camera distance" aria-label="Switch walking camera distance">◉ <span>View</span></button>
+        <button id="drive-quality" class="icon-btn" title="Cycle graphics quality: Auto, Smooth, High" hidden>Quality: Auto</button>
         <button id="help-btn" class="icon-btn" aria-label="Help" title="Controls">?</button>
       </div>
     </header>
@@ -61,7 +62,7 @@
     <div class="map-tip" id="map-tip" hidden>Select a venue marker or click open ground to relocate · M to return</div>
     <section id="drive-panel" class="drive-panel hud-panel" hidden aria-label="Vehicle speed">
       <div class="speed-line"><strong id="speed-value">0</strong><span>km/h</span><b id="gear-value">N</b></div>
-      <div class="speed-track"><i id="speed-fill"></i></div><small>Vehicle · street driving</small><button id="drive-quality" title="Cycle graphics quality: Auto, Smooth, High" hidden>Quality: Auto</button>
+      <div class="speed-track"><i id="speed-fill"></i></div><div class="integrity"><small>Condition</small><b id="integrity-value">100%</b><button id="repair-car" title="Repair when stopped (R)">Repair</button></div><small id="traffic-rule">Keep left · give way to trams</small>
     </section>
     <footer class="bottom">
       <div class="compass hud-panel"><span class="compass-arrow" id="compass-arrow">↑</span><div><strong id="heading">N · 0°</strong><small>Heading</small></div></div>
@@ -83,8 +84,8 @@
       <form method="dialog">
         <div class="eyebrow">UNWALKED / MELBOURNE</div><h2>Explore at your own pace.</h2>
         <p>Walk or drive through a real map of Melbourne. Discover historical places and stories as you approach them.</p>
-        <ul><li>WASD or arrow keys — walk</li><li>Q/E or drag the city — orbit camera</li><li>Shift — run</li><li>G or Car button — find or enter your nearby car; stop before exiting.</li><li>While driving: W/S accelerate, brake and reverse; A/D steer; Space or Shift brakes.</li><li>M — aerial map, click to relocate</li><li>C — switch close and wider walking camera</li><li>Places — find shops, restaurants, attractions and services. Select a marker or Track a place to follow its direction.</li><li>Activity — measured pedestrian counts and animated, simulated pedestrians and traffic.</li><li>F — interact with the nearest visible place.</li><li>On mobile — hold the direction buttons</li></ul>
-        <p class="muted">This is a stylised 3D simulation. Street textures, markings, lamps and façades are illustrative, not surveyed. Shop data, sensor counts and Wikipedia come from public sources. Individual people, cars and trams are simulated; hours and trading status are not verified.</p>
+        <ul><li>WASD or arrow keys — walk</li><li>Q/E or drag the city — orbit camera</li><li>Shift — run</li><li>G or Car button — find or enter your nearby car; stop before exiting.</li><li>While driving: W/S accelerate, brake and reverse; A/D steer; Space or Shift brakes; R repairs when stationary. Traffic signals and collisions are simulated.</li><li>M — aerial map, click to relocate</li><li>C — switch close and wider walking camera</li><li>Places — find shops, restaurants, attractions and services. Select a marker or Track a place to follow its direction.</li><li>Activity — measured pedestrian counts and animated, simulated pedestrians and traffic.</li><li>F — interact with the nearest visible place.</li><li>On mobile — hold the direction buttons</li></ul>
+        <p class="muted">This is a stylised 3D simulation. Traffic drives on the left and follows simulated intersection signals; pedestrian collisions are non-graphic. Street textures, markings, lamps and façades are illustrative, not surveyed. Shop data, sensor counts and Wikipedia come from public sources. Individual people, cars and trams are simulated; hours and trading status are not verified.</p>
         <button class="primary">Start exploring</button>
       </form>
     </dialog>

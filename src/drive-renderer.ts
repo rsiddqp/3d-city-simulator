@@ -12,7 +12,7 @@ export class DriveRenderer {
  private camera=new THREE.PerspectiveCamera(57,1,.22,1300)
  private state?:ChaseState
  private sky=new THREE.Color(0xb8cfe0)
- private fog=new THREE.FogExp2(0xb8cfe0,.0027)
+ private fog=new THREE.FogExp2(0xb8cfe0,.0042)
  private active=false
  private quality:0|1|2=0
  private skyDome:THREE.Mesh
@@ -52,10 +52,10 @@ export class DriveRenderer {
   this.skyDome.visible=false;this.skyDome.renderOrder=-1000;this.scene.add(this.skyDome)
  }
  get enabled(){return this.active}
- start(data:WorldData,p:Location,heading:number,wide:boolean){
+ start(data:WorldData,p:Location,heading:number,wide:boolean,driving=true){
   if(!this.world.receive(data,p,!this.world.hasWorld())&&!this.world.hasWorld())return false
   this.active=true;this.container.hidden=false;this.world.group.visible=true;this.skyDome.visible=true
-  this.scene.background=this.sky;this.scene.fog=this.fog;this.state=chaseState(heading,wide,0)
+  this.scene.background=this.sky;this.scene.fog=this.fog;this.state=chaseState(heading,wide,0,driving)
   this.resize(true);if(this.camera.aspect<.75){this.state.distance*=1.27;this.state.height*=1.15;this.state.lookAhead+=1.1}return true
  }
  stop(){
@@ -79,7 +79,7 @@ export class DriveRenderer {
    this.camera.aspect=width/height;this.camera.fov=this.camera.aspect<.75?65:57;this.camera.updateProjectionMatrix()
   }
  }
- render(p:Location,heading:number,speed:number,wide:boolean,dt:number,blocked:(p:Location)=>boolean,rawDt=dt){
+ render(p:Location,heading:number,speed:number,wide:boolean,dt:number,blocked:(p:Location)=>boolean,rawDt=dt,driving=true){
   if(!this.active)return
   this.resize();this.world.update(p)
   // Low-frequency resolution adjustment with hysteresis avoids resizing every frame.
@@ -93,7 +93,7 @@ export class DriveRenderer {
     if(Math.abs(ratio-this.ratio)>.035){this.lastRatioChange=now;this.ratio=ratio;this.renderer.setPixelRatio(ratio);this.renderer.setSize(this.lastWidth,this.lastHeight,false)}
    }
   }
-  const target=chaseState(heading,wide,speed)
+  const target=chaseState(heading,wide,speed,driving)
   if(this.camera.aspect<.75){target.distance*=1.27;target.height*=1.15;target.lookAhead+=1.1}
   this.state=this.state?smoothChase(this.state,target,Math.min(.1,dt)):target
   const s=this.state,rad=s.heading*Math.PI/180,fx=Math.sin(rad),fz=-Math.cos(rad)
@@ -103,7 +103,7 @@ export class DriveRenderer {
   for(let d=2;d<=s.distance;d+=.8){if(blocked(move(p,s.heading+180,d))){safe=Math.max(2,d-.8);break}}
   if(safe<s.distance)this.state.distance=safe
   this.camPoint.set(-fx*safe,s.height,-fz*safe)
-  this.look.set(fx*s.lookAhead,.85+s.height*.025,fz*s.lookAhead)
+  this.look.set(fx*s.lookAhead,(driving?.85:1.30)+s.height*.025,fz*s.lookAhead)
   this.camera.position.copy(this.camPoint);this.camera.lookAt(this.look);this.camera.updateMatrixWorld()
   this.renderer.render(this.scene,this.camera)
   if(performance.now()-this.lastMetrics>1000){this.lastMetrics=performance.now();this.container.dataset.resolutionScale=this.ratio.toFixed(2);this.container.dataset.frameTime=this.smoothFrame.toFixed(1)}

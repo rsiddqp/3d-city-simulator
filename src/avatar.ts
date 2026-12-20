@@ -66,7 +66,8 @@ export class AvatarLayer implements CustomLayerInterface {
     }
     // A small ground ring maintains player visibility at wider camera distances.
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.48,0.53,40), new THREE.MeshBasicMaterial({ color: 0x1e9278, side: THREE.DoubleSide, transparent:true,opacity:0.35,depthWrite:false }))
-    ring.rotation.x = -Math.PI/2; ring.position.y = 0.025; this.avatar.add(ring)
+    ring.rotation.x = -Math.PI/2; ring.position.y = 0.025; this.avatar.add(ring);ring.visible=false
+    const shadowCanvas=document.createElement("canvas");shadowCanvas.width=shadowCanvas.height=32;const ctx=shadowCanvas.getContext("2d")!;const gr=ctx.createRadialGradient(16,16,1,16,16,16);gr.addColorStop(0,"rgba(0,0,0,.55)");gr.addColorStop(1,"rgba(0,0,0,0)");ctx.fillStyle=gr;ctx.fillRect(0,0,32,32);const shadow=new THREE.Mesh(new THREE.PlaneGeometry(1.1,1.1),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(shadowCanvas),transparent:true,depthWrite:false}));shadow.rotation.x=-Math.PI/2;shadow.position.y=.025;this.avatar.add(shadow)
     this.scene.add(this.trees.group, this.furniture.group, this.traffic.group, this.facades.group, this.urban.group, this.storefronts.group, this.vehicle.group, this.avatar, new THREE.HemisphereLight(0xe6f2ff,0x85786b, 1.65))
     const light = new THREE.DirectionalLight(0xfff1db,2.5); light.position.set(5,10,-7); this.scene.add(light)
   }
@@ -89,18 +90,19 @@ export class AvatarLayer implements CustomLayerInterface {
   setFurniture(features:MapGeoJSONFeature[]) { this.furniture.receive(features,this.position);if(!this.driveRenderer?.enabled)this.map?.triggerRepaint() }
   setFacades(features:MapGeoJSONFeature[]){if(!this.driveRenderer?.enabled)this.facades.receive(features,this.position)}
   setStorefronts(places:Place[],features:MapGeoJSONFeature[]){this.storefronts.receive(places,features,this.position)}
-  setTraffic(features:MapGeoJSONFeature[],blocked:(p:Location)=>boolean){this.traffic.receive(features,this.position,blocked);this.urban.receive(streetSegments(features,this.position),this.position,blocked)}
+  setTraffic(features:MapGeoJSONFeature[],blocked:(p:Location)=>boolean){this.traffic.receive(features,this.position,blocked);this.urban.receive(streetSegments(features,this.position,260),this.position,blocked)}
   setVehicle(car:VehicleState|undefined,driving:boolean,dt:number,braking:boolean){this.avatar.visible=!driving;this.traffic.setPlayerCar(car?.position);this.vehicle.update(car,this.position,dt,braking);if(!this.driveRenderer?.enabled)this.map?.triggerRepaint()}
   setCarDensity(value:number){this.traffic.setCarDensity(value,this.position)}
   setCrowdDensity(value:number){this.traffic.setDensity(value,this.position)}
   trafficCounts(){return this.traffic.counts()}
-  vehicleBlocks(next:Location,previous:Location){return this.traffic.vehicleBlocks(next,previous)}
+  trafficImpact(previous:Location,next:Location,heading:number,speed:number){return this.traffic.impact(previous,next,heading,speed)}
+  trafficSignal(p:Location,h:number){return this.traffic.signal(p,h)}
   setWorldDetail(visible:boolean) { this.trees.setVisible(visible);this.furniture.group.visible=visible;this.traffic.group.visible=visible;this.facades.group.visible=visible;this.urban.group.visible=visible;this.storefronts.group.visible=visible;this.vehicle.group.visible=visible;this.avatar.visible=visible; this.map?.triggerRepaint() }
-  startDriving(data:WorldData,heading:number,wide:boolean){
+  startDriving(data:WorldData,heading:number,wide:boolean,driving=true){
     try{
       if(!this.driveRenderer)this.driveRenderer=new DriveRenderer(this.scene,document.getElementById('drive-viewport')!,()=>{this.stopDriving();window.dispatchEvent(new Event('drive-renderer-lost'))})
-      if(!this.driveRenderer.start(data,this.position,heading,wide))return false
-      this.facades.group.visible=false;this.avatar.visible=false
+      if(!this.driveRenderer.start(data,this.position,heading,wide,driving))return false
+      this.facades.group.visible=false;this.avatar.visible=!driving
       // Avoid duplicate surface meshes in the dedicated driving terrain.
       this.urban.setDriving(true);this.map?.triggerRepaint();return true
     }catch(error){console.warn('Dedicated driving view unavailable; using map view',error);this.stopDriving();return false}
@@ -108,7 +110,7 @@ export class AvatarLayer implements CustomLayerInterface {
   stopDriving(){this.driveRenderer?.stop();this.facades.group.visible=true;this.urban.setDriving(false)}
   get nativeDriving(){return !!this.driveRenderer?.enabled}
   refreshDriving(data:WorldData){this.driveRenderer?.refresh(data,this.position)}
-  drawDriving(heading:number,speed:number,wide:boolean,dt:number,blocked:(p:Location)=>boolean,rawDt?:number){this.driveRenderer?.render(this.position,heading,speed,wide,dt,blocked,rawDt)}
+  drawDriving(heading:number,speed:number,wide:boolean,dt:number,blocked:(p:Location)=>boolean,rawDt?:number,driving=true){this.driveRenderer?.render(this.position,heading,speed,wide,dt,blocked,rawDt,driving)}
   cycleDriveQuality(){return this.driveRenderer?.cycleQuality()}
   projectDriving(p:Location){return this.driveRenderer?.project(p,this.position)}
   render(_gl: WebGLRenderingContext | WebGL2RenderingContext, matrix: Parameters<CustomRenderMethod>[1]) {

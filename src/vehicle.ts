@@ -8,9 +8,12 @@ export class PlayerVehicle {
  private steeringWheels:THREE.Group[]=[]
  private brakeLights:THREE.MeshStandardMaterial
  private wheelSpin=0
+ private paint?:THREE.MeshStandardMaterial
+ private rearBumper?:THREE.Mesh
  constructor(){
   const standard=(color:number,roughness=.62,metalness=.12)=>new THREE.MeshStandardMaterial({color,roughness,metalness})
   const paint=standard(0x305b77,.40,.20),trim=standard(0x202628,.64),glass=standard(0x253d4b,.23,.25),rubber=standard(0x1c1e21,.91),alloy=standard(0xb6bdc2,.32,.56),white=standard(0xe7e7db)
+  this.paint=paint
   const head=new THREE.MeshStandardMaterial({color:0xfff7df,emissive:0xffebc2,emissiveIntensity:.33})
   this.brakeLights=new THREE.MeshStandardMaterial({color:0xc92831,emissive:0xc92831,emissiveIntensity:.4})
   const box=(w:number,h:number,d:number,x:number,y:number,z:number,mat:THREE.Material,parent=this.group)=>{
@@ -43,7 +46,7 @@ export class PlayerVehicle {
     for(let i=0;i<5;i++){const spoke=box(.244,.037,.14,0,0,0,trim,wheel);spoke.rotation.x=i*Math.PI/5}
    }
   }
-  box(1.60,.15,.095,0,.46,-2.1,trim);box(1.6,.13,.095,0,.46,2.1,trim)
+  box(1.60,.15,.095,0,.46,-2.1,trim);this.rearBumper=box(1.6,.13,.095,0,.46,2.1,trim)
   box(.76,.21,.045,0,.65,-2.115,trim);box(.29,.11,.035,0,.53,2.16,white)
   // Soft contact shadow anchors the car to the road without a costly shadow pass.
   const canvas=document.createElement('canvas');canvas.width=canvas.height=64
@@ -59,5 +62,6 @@ export class PlayerVehicle {
   for(const w of this.wheels)w.rotation.x=this.wheelSpin
   for(const h of this.steeringWheels)h.rotation.y=-car.steering*.50
   this.brakeLights.emissiveIntensity=braking?2.1:.35
+  const damage=car.damage||0;if(this.paint){this.paint.color.set(0x305b77).lerp(new THREE.Color(0x59636a),damage*.74);this.paint.roughness=.40+damage*.45}if(this.rearBumper)this.rearBumper.rotation.z=damage*.18
  }
 }

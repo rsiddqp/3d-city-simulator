@@ -2,6 +2,8 @@ import * as THREE from 'three'
 import type { MapGeoJSONFeature } from 'maplibre-gl'
 import { distance, move, type Location } from './geo.ts'
 import { bearing } from './navigation.ts'
+import { TrafficSimulation } from './traffic-sim.ts'
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 export type ActorKind='pedestrian'|'car'|'tram'
 export type StreetSegment={a:Location;b:Location;length:number;heading:number;kind:'road'|'path'|'rail';width:number;key:string;oneway?:boolean}
 export type ActorRoute={segment:StreetSegment;kind:ActorKind;along:number;direction:1|-1;offset:number;speed:number;phase:number;style:number}
@@ -96,20 +98,13 @@ export function continueRoute(actor:ActorRoute,dt:number,segments:StreetSegment[
 export class CityTraffic {
  readonly group=new THREE.Group()
  private meshes:Record<string,THREE.InstancedMesh>={}
- private objects:ActorRoute[]=[]
- private segments:StreetSegment[]=[]
- private anchor?:Location
- private density=28
- private carCount=22
- private blocker:(p:Location)=>boolean=()=>false
+ private sim=new TrafficSimulation()
  private matrix=new THREE.Object3D()
- private materials:THREE.MeshStandardMaterial[]=[]
- private max=64
- private lastRefresh=0
+ private max=80
  private playerCar?:Location
  constructor(){
   const add=(name:string,g:THREE.BufferGeometry,color:number,limit=this.max)=>{
-   const mat=new THREE.MeshStandardMaterial({color,roughness:.82});this.materials.push(mat)
+   const mat=new THREE.MeshStandardMaterial({color,roughness:.82});
    const mesh=new THREE.InstancedMesh(g,mat,limit);mesh.count=0;mesh.frustumCulled=false;this.meshes[name]=mesh;this.group.add(mesh)
   }
   add('body',new THREE.BoxGeometry(.36,.53,.21),0xffffff)
@@ -117,97 +112,71 @@ export class CityTraffic {
   add('leg',new THREE.BoxGeometry(.13,.65,.14),0x263641,128)
   add('arm',new THREE.BoxGeometry(.105,.53,.11),0xddd5bd,128)
   add('hair',new THREE.SphereGeometry(.125,7,5,0,Math.PI*2,0,Math.PI*.53),0x38302c)
-  add('carbody',new THREE.BoxGeometry(1.78,.66,4.15),0xffffff,32)
+  add('carbody',new RoundedBoxGeometry(1.78,.66,4.15,2,.10),0xffffff,48)
   const cabin=new THREE.BoxGeometry(1.47,.57,2.12)
   const pos=cabin.getAttribute('position')
   for(let i=0;i<pos.count;i++)if(pos.getY(i)>0){pos.setX(i,pos.getX(i)*.85);pos.setZ(i,pos.getZ(i)*.67)}
-  cabin.computeVertexNormals();add('cabin',cabin,0x415b69,32)
-  add('wheel',new THREE.CylinderGeometry(.30,.30,.18,10),0x22262b,128)
-  add('front',new THREE.BoxGeometry(.40,.15,.07),0xfff0be,64)
-  add('rear',new THREE.BoxGeometry(.40,.15,.07),0xf55c50,64)
-  add('tramBody',new THREE.BoxGeometry(2.65,2.75,12),0xe5e7d8,5)
-  add('tramWindow',new THREE.BoxGeometry(2.69,.85,10.9),0x324e54,5)
-  add('tramStripe',new THREE.BoxGeometry(2.72,.36,12.04),0x3d936a,5)
-  add('tramTop',new THREE.BoxGeometry(2.26,.34,10.5),0xb2bdb6,5)
-  add('tramEnd',new THREE.BoxGeometry(2.35,1.02,.07),0x2f4651,10)
-  add('tramDoor',new THREE.BoxGeometry(.035,1.92,.92),0x435763,30)
-  add('tramPost',new THREE.BoxGeometry(.045,1.16,.10),0xd3dad5,60)
-  add('tramBumper',new THREE.BoxGeometry(2.45,.23,.12),0x333e43,10)
-  add('tramLamp',new THREE.BoxGeometry(.24,.16,.08),0xf5e7b9,20)
-  add('tramRoofUnit',new THREE.BoxGeometry(1.5,.34,2.1),0x6f7b7e,5)
-  add('tramPantograph',new THREE.BoxGeometry(.09,.09,1.23),0x4e585d,20)
+  cabin.computeVertexNormals();add('cabin',cabin,0x415b69,48)
+  add('wheel',new THREE.CylinderGeometry(.30,.30,.18,16),0x22262b,192)
+  add('front',new THREE.BoxGeometry(.40,.15,.07),0xfff0be,96)
+  add('rear',new THREE.BoxGeometry(.40,.15,.07),0xf55c50,96)
+  add('tramBody',new RoundedBoxGeometry(2.65,2.75,12,2,.13),0xe5e7d8,8)
+  add('tramWindow',new THREE.BoxGeometry(2.69,.85,10.9),0x324e54,8)
+  add('tramStripe',new THREE.BoxGeometry(2.72,.36,12.04),0x3d936a,8)
+  add('tramTop',new THREE.BoxGeometry(2.26,.34,10.5),0xb2bdb6,8)
+  add('tramEnd',new THREE.BoxGeometry(2.35,1.02,.07),0x2f4651,16)
+  add('tramDoor',new THREE.BoxGeometry(.035,1.92,.92),0x435763,48)
+  add('tramPost',new THREE.BoxGeometry(.045,1.16,.10),0xd3dad5,96)
+  add('tramBumper',new THREE.BoxGeometry(2.45,.23,.12),0x333e43,16)
+  add('tramLamp',new THREE.BoxGeometry(.24,.16,.08),0xf5e7b9,32)
+  add('tramRoofUnit',new THREE.BoxGeometry(1.5,.34,2.1),0x6f7b7e,8)
+  const canvas=document.createElement('canvas');canvas.width=canvas.height=32;const ctx=canvas.getContext('2d')!
+  const grad=ctx.createRadialGradient(16,16,2,16,16,16);grad.addColorStop(0,'rgba(0,0,0,.48)');grad.addColorStop(1,'rgba(0,0,0,0)');ctx.fillStyle=grad;ctx.fillRect(0,0,32,32)
+  const shadow=new THREE.InstancedMesh(new THREE.PlaneGeometry(1,1),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(canvas),transparent:true,depthWrite:false}),160)
+  shadow.count=0;shadow.frustumCulled=false;this.meshes.shadow=shadow;this.group.add(shadow)
+  add('carRoof',new RoundedBoxGeometry(1.25,.10,1.58,1,.035),0xffffff,48)
+  add('hubcap',new THREE.CylinderGeometry(.19,.19,.19,10),0xaeb7ba,192)
+  add('carBumper',new THREE.BoxGeometry(1.59,.1,.07),0x29343a,96)
+  add('signalPole',new THREE.CylinderGeometry(.065,.075,3.7,8),0x67756d,90)
+  add('signalHead',new THREE.BoxGeometry(.27,.78,.20),0x22292e,90)
+  add('signalLamp',new THREE.SphereGeometry(.085,8,6),0xffffff,270)
+  add('tramPantograph',new THREE.BoxGeometry(.09,.09,1.23),0x4e585d,32)
  }
- receive(features:MapGeoJSONFeature[],position:Location,blocked:(p:Location)=>boolean){
-  this.blocker=blocked
-  if(this.anchor&&distance(position,this.anchor)<40&&this.objects.length&&performance.now()-this.lastRefresh<20000)return
-  const segments=streetSegments(features,position);if(!segments.length)return
-  this.segments=segments;this.refresh(position)
- }
- setDensity(value:number,p:Location){if(Math.abs(this.density-value)<5)return;this.density=value;if(this.segments.length)this.refresh(p)}
- setCarDensity(value:number,p:Location){if(Math.abs(this.carCount-value)<3)return;this.carCount=value;if(this.segments.length)this.refresh(p)}
- private refresh(position:Location){
-  this.anchor={...position};this.lastRefresh=performance.now()
-  const fresh=createRoutes(this.segments,position,this.density,this.blocker,this.carCount)
-  // Keep actors on existing segments where practical to avoid teleporting on tile refresh.
-  const keep=this.objects.filter(a=>distance(position,routePoint(a.segment,a.along,a.offset))<100)
-  const limit:Record<ActorKind,number>={pedestrian:this.density,car:this.carCount,tram:3}
-  const result:ActorRoute[]=[]
-  for(const a of [...keep,...fresh]){
-   const pt=routePoint(a.segment,a.along,a.offset)
-   if(result.filter(x=>x.kind===a.kind).length>=limit[a.kind])continue
-   if(result.some(x=>x.kind===a.kind&&distance(pt,routePoint(x.segment,x.along,x.offset))<(a.kind==='pedestrian'?1.3:a.kind==='car'?7:25)))continue
-   result.push(a)
-  }
-  this.objects=result
- }
+ receive(features:MapGeoJSONFeature[],position:Location,blocked:(p:Location)=>boolean){this.sim.receive(streetSegments(features,position,560),position,blocked)}
+ setDensity(value:number,_p:Location){this.sim.setDensity('pedestrian',Math.min(60,value+8))}
+ setCarDensity(value:number,_p:Location){this.sim.setDensity('car',Math.min(40,value+6))}
  setPlayerCar(p:Location|undefined){this.playerCar=p}
- vehicleBlocks(next:Location,previous:Location){
-  // Use oriented segments through the centre of vehicles, expanded by a margin.
-  // A vehicle that overlaps during a map refresh must be allowed to back away.
-  for(const a of this.objects){
-   if(a.kind==='pedestrian')continue
-   const center=routePoint(a.segment,a.along,a.offset),h=a.segment.heading+(a.direction===-1?180:0),half=a.kind==='tram'?5.6:1.45
-   const start=move(center,h,-half),end=move(center,h,half)
-   const dist=(p:Location)=>{const dx=(end.lng-start.lng)*111195*Math.cos(p.lat*Math.PI/180),dz=(end.lat-start.lat)*111195,x=(p.lng-start.lng)*111195*Math.cos(p.lat*Math.PI/180),z=(p.lat-start.lat)*111195,t=Math.max(0,Math.min(1,(x*dx+z*dz)/(dx*dx+dz*dz||1)));return Math.hypot(x-t*dx,z-t*dz)}
-   const threshold=a.kind==='tram'?2.65:2.05
-   if(dist(next)<threshold&&dist(next)<dist(previous)-.001)return true
-  }
-  return false
- }
- counts(){return {pedestrians:this.objects.filter(a=>a.kind==='pedestrian').length,cars:this.objects.filter(a=>a.kind==='car').length,trams:this.objects.filter(a=>a.kind==='tram').length}}
+ impact(previous:Location,next:Location,heading:number,speed:number){return this.sim.impact(previous,next,heading,speed)}
+ signal(p:Location,h:number){return this.sim.nearbySignal(p,h)}
+ counts(){return {pedestrians:this.sim.actors.filter(a=>a.kind==='pedestrian').length,cars:this.sim.actors.filter(a=>a.kind==='car').length,trams:this.sim.actors.filter(a=>a.kind==='tram').length}}
  update(p:Location,dt:number){
   if(!this.group.visible)return
+  this.sim.step(p,dt,this.playerCar)
   const counts:Record<string,number>={}
   const palette=[0x3a5e75,0xc77145,0x417d69,0xd9c5a1,0x8c6a9a,0x8099ad]
   const auto=[0xc9ced2,0x36596d,0xbb554d,0xe9daac,0x3f555e,0x384246]
-  const place=(name:string,x:number,y:number,z:number,angle:number,rx=0,rz=0,color?:number)=>{
+  const place=(name:string,x:number,y:number,z:number,angle:number,rx=0,rz=0,color?:number,sx=1,sy=1,sz=1)=>{
    const mesh=this.meshes[name];const i=counts[name]||0;if(i>=mesh.instanceMatrix.count)return
-   this.matrix.position.set(x,y,z);this.matrix.rotation.set(rx,angle,rz,'YXZ');this.matrix.scale.set(1,1,1);this.matrix.updateMatrix();mesh.setMatrixAt(i,this.matrix.matrix)
+   this.matrix.position.set(x,y,z);this.matrix.rotation.set(rx,angle,rz,'YXZ');this.matrix.scale.set(sx,sy,sz);this.matrix.updateMatrix();mesh.setMatrixAt(i,this.matrix.matrix)
    if(color!==undefined)mesh.setColorAt(i,new THREE.Color(color))
    counts[name]=i+1
   }
-  const vehiclePositions=this.objects.filter(a=>a.kind!=='pedestrian').map(actor=>({actor,point:routePoint(actor.segment,actor.along,actor.offset)}))
-  for(const a of this.objects){
-   const current=routePoint(a.segment,a.along,a.offset),trial=routePoint(a.segment,Math.max(0,Math.min(a.segment.length,a.along+a.speed*dt*a.direction)),a.offset)
-   const ahead=routePoint(a.segment,Math.max(0,Math.min(a.segment.length,a.along+Math.max(2,a.speed)*a.direction*1.1)),a.offset)
-   // Simulated road users slow/stop for a player vehicle or another car nearby.
-   const obstacles=a.kind==='pedestrian'?[]:vehiclePositions.filter(b=>b.actor!==a).map(b=>b.point)
-   if(this.playerCar&&a.kind!=='pedestrian')obstacles.push(this.playerCar)
-   if(!obstacles.some(o=>distance(o,ahead)<(a.kind==='tram'?5:3.7)&&distance(o,trial)<distance(o,current)))continueRoute(a,dt,this.segments)
-   const pt=routePoint(a.segment,a.along,a.offset)
-   const cached=vehiclePositions.find(b=>b.actor===a);if(cached)cached.point=pt
-   if(distance(p,pt)>125||this.blocker(pt))continue
+  for(const a of this.sim.actors){
+   const pt=a.position
+   if(distance(p,pt)>500)continue
    const x=(pt.lng-p.lng)*111195*Math.cos(p.lat*Math.PI/180),z=-(pt.lat-p.lat)*111195
-   const ang=-(a.segment.heading+(a.direction===-1?180:0))*Math.PI/180
+   const ang=-a.heading*Math.PI/180
    const local=(dx:number,dz:number)=>({x:x+dx*Math.cos(ang)+dz*Math.sin(ang),z:z-dx*Math.sin(ang)+dz*Math.cos(ang)})
    const add=(n:string,dx:number,y:number,dz:number,rx=0,rz=0,c?:number)=>{const v=local(dx,dz);place(n,v.x,y,v.z,ang,rx,rz,c)}
+   place('shadow',x,.028,z,ang,-Math.PI/2,0,undefined,a.kind==='pedestrian'?.95:a.kind==='tram'?3.6:2.7,a.kind==='pedestrian'?1:a.kind==='tram'?13.2:5.5)
    if(a.kind==='pedestrian'){
-    const stride=Math.sin(a.phase)*.46
-    add('body',0,1.05,0,0,0,palette[a.style]);add('head',0,1.48,0);add('hair',0,1.50,0)
+    const stumble=a.impact>0?Math.sin(Math.min(1,a.impact/3.5)*Math.PI)*.46:0
+    const stride=Math.sin(a.phase)*Math.min(.46,a.speed*.35)
+    add('body',0,1.05-stumble,0,stumble,0,palette[a.style]);add('head',0,1.48-stumble,0,stumble,0,[0xd8a17b,0xab7656,0xc58f6b,0x8f573c,0xe8bf9e,0x81543d][a.style]);add('hair',0,1.50-stumble,0,stumble)
     for(const side of [-1,1]){add('leg',side*.10,.4,Math.sin(a.phase)*side*.16,stride*side);add('arm',side*.23,1.02,Math.sin(a.phase)*-side*.14,-stride*side)}
    }else if(a.kind==='car'){
-    add('carbody',0,.65,0,0,0,auto[a.style]);add('cabin',0,1.19,.25)
-    for(const side of [-1,1]){for(const dz of [-1.29,1.29])add('wheel',side*.9,.30,dz,0,Math.PI/2);add('front',side*.58,.68,-2.10);add('rear',side*.58,.68,2.10)}
+    add('carbody',0,.65,0,0,0,auto[a.style]);add('cabin',0,1.19,.25);add('carRoof',0,1.49,.25,0,0,auto[a.style]);add('carBumper',0,.42,-2.08);add('carBumper',0,.42,2.08)
+    for(const side of [-1,1]){for(const dz of [-1.29,1.29]){add('wheel',side*.9,.30,dz,0,Math.PI/2);add('hubcap',side*.93,.30,dz,0,Math.PI/2)};add('front',side*.58,.68,-2.10);add('rear',side*.58,.68,2.10)}
    }else {
     add('tramBody',0,1.52,0);add('tramWindow',0,2.05,0);add('tramStripe',0,.68,0);add('tramTop',0,3.02,0)
     for(const side of [-1,1]){
@@ -218,6 +187,11 @@ export class CityTraffic {
     }
     add('tramRoofUnit',0,3.22,-2);add('tramPantograph',0,3.65,.7,.56);add('tramPantograph',0,3.65,-.35,-.56);add('tramPantograph',0,3.98,.18,0,Math.PI/2)
    }
+  }
+  for(const sig of this.sim.signals(p)){
+   const x=(sig.position.lng-p.lng)*111195*Math.cos(p.lat*Math.PI/180),z=-(sig.position.lat-p.lat)*111195,ang=-sig.heading*Math.PI/180
+   place('signalPole',x,1.85,z,ang);place('signalHead',x,3.32,z,ang)
+   for(let i=0;i<3;i++)place('signalLamp',x+Math.sin(ang)*.11,3.56-i*.23,z+Math.cos(ang)*.11,ang,0,0,i===0?(!sig.green&&!sig.amber?0xff3535:0x421b1b):i===1?(sig.amber?0xffc14c:0x483919):(sig.green?0x57fa76:0x16442b))
   }
   for(const [name,m] of Object.entries(this.meshes)){m.count=counts[name]||0;if(m.count){m.instanceMatrix.needsUpdate=true;if(m.instanceColor)m.instanceColor.needsUpdate=true}}
  }

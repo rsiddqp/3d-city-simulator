@@ -2,7 +2,7 @@ import { distance,move,inBounds,type Location } from './geo.ts'
 import { bearing,closestOnPath } from './navigation.ts'
 import type { StreetSegment } from './traffic.ts'
 
-export type VehicleState = {position:Location;heading:number;speed:number;steering:number}
+export type VehicleState = {position:Location;heading:number;speed:number;steering:number;damage?:number}
 export type DriveInput = {throttle:number;steering:number;brake:boolean}
 export type DriveResult = VehicleState & {hit:boolean}
 const clamp=(n:number,a:number,b:number)=>Math.max(a,Math.min(b,n))
@@ -32,6 +32,15 @@ export function canFitCar(p:Location,heading:number,roads:StreetSegment[],blocke
  }
  return true
 }
+/** Arcade free-roam permits pavements and open space adjacent to mapped roads. */
+export function canDriveAt(p:Location,heading:number,roads:StreetSegment[],blocked:(p:Location)=>boolean){
+ if(!inBounds(p)||blocked(p)||!isRoad(p,roads,-5))return false
+ for(const front of [-1.95,1.95])for(const side of [-.87,.87]){
+  const corner=move(move(p,heading,front),heading+90,side)
+  if(!inBounds(corner)||blocked(corner))return false
+ }
+ return true
+}
 export function parkNear(p:Location,roads:StreetSegment[],blocked:(p:Location)=>boolean,preferredHeading?:number):VehicleState|undefined{
  const candidates:{car:VehicleState;score:number}[]=[]
  for(const r of roads){
@@ -39,7 +48,7 @@ export function parkNear(p:Location,roads:StreetSegment[],blocked:(p:Location)=>
   const closest=closestOnPath(p,[[r.a.lng,r.a.lat],[r.b.lng,r.b.lat]])
   if(!closest||closest.meters>65)continue
   const along=clamp(distance(r.a,closest.point),3,r.length-3)
-  for(const h of [r.heading,(r.heading+180)%360])for(const advance of [0,5,-5,12,-12]){
+  for(const h of (r.oneway?[r.heading]:[r.heading,(r.heading+180)%360]))for(const advance of [0,5,-5,12,-12]){
    const center=move(r.a,r.heading,clamp(along+advance,3,r.length-3))
    const position=move(center,h-90,Math.max(1.1,r.width*.28))
    if(distance(position,p)>70||!canFitCar(position,h,roads,blocked))continue
@@ -47,7 +56,7 @@ export function parkNear(p:Location,roads:StreetSegment[],blocked:(p:Location)=>
    for(let n=2;n<=24;n+=2){if(!canFitCar(move(position,h,n),h,roads,blocked))break;clear=n}
    if(clear<8)continue
    const turn=preferredHeading===undefined?0:Math.abs((h-preferredHeading+540)%360-180)/180
-   candidates.push({car:{position,heading:h,speed:0,steering:0},score:distance(position,p)+turn*10+(24-clear)*1.7})
+   candidates.push({car:{position,heading:h,speed:0,steering:0},score:distance(position,p)+turn*6+(24-clear)*.6})
   }
  }
  return candidates.sort((a,b)=>a.score-b.score)[0]?.car
@@ -61,10 +70,10 @@ export function stepDrive(car:VehicleState,input:DriveInput,dt:number,allowed:(p
  else if(throttle>0)speed=approach(speed,MAX_FORWARD,dt*(speed<0?9:4.5))
  else if(throttle<0)speed=approach(speed,-MAX_REVERSE,dt*(speed>0?9:2.7))
  else speed=approach(speed,0,dt*1.65)
- const heading=(car.heading+steering*Math.sign(speed)*Math.min(80,Math.abs(speed)*18)*dt+360)%360
+ const heading=(car.heading+steering*Math.sign(speed)*Math.min(66,Math.abs(speed)*19,440/Math.max(4,Math.abs(speed)))*dt+360)%360
  const next=move(car.position,heading,speed*dt)
  if(Math.abs(speed)>.01&&!allowed(next,heading)) return {...car,speed:0,steering,hit:true}
- return {position:next,heading,speed,steering,hit:false}
+ return {...car,position:next,heading,speed,steering,hit:false}
 }
 export function exitPosition(car:VehicleState,blocked:(p:Location)=>boolean,roads:StreetSegment[]):Location|undefined{
  const candidates=[2.15,3.4,4.8].flatMap(m=>[-90,90].map(a=>move(car.position,car.heading+a,m)))

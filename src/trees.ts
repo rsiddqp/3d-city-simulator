@@ -25,8 +25,9 @@ export class StreetTrees {
   private max=1100
   constructor(){
     this.trunk=new THREE.InstancedMesh(new THREE.CylinderGeometry(0.15,0.24,1,7),new THREE.MeshStandardMaterial({color:0x715840,roughness:1}),this.max)
-    this.crown=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1,2),new THREE.MeshStandardMaterial({color:0xffffff,roughness:1,flatShading:false}),this.max)
-    this.lowerCanopy=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1,2),new THREE.MeshStandardMaterial({color:0xffffff,roughness:1,flatShading:false}),this.max)
+    const canopy=()=>{const g=new THREE.IcosahedronGeometry(1,2),v=g.getAttribute("position");for(let i=0;i<v.count;i++){const x=v.getX(i),y=v.getY(i),z=v.getZ(i),r=1+.12*Math.sin(x*13+y*6)*Math.sin(z*12-y*11)+.07*Math.cos(x*25+z*17);v.setXYZ(i,x*r,y*r,z*r)}const n=g.getAttribute("normal");for(let i=0;i<n.count;i++){const x=v.getX(i),y=v.getY(i),z=v.getZ(i),len=Math.hypot(x,y,z)||1;n.setXYZ(i,x/len,y/len,z/len)}return g}
+    this.crown=new THREE.InstancedMesh(canopy(),new THREE.MeshStandardMaterial({color:0xffffff,roughness:1,flatShading:false}),this.max)
+    this.lowerCanopy=new THREE.InstancedMesh(canopy(),new THREE.MeshStandardMaterial({color:0xffffff,roughness:1,flatShading:false}),this.max)
     for(const m of [this.trunk,this.crown,this.lowerCanopy]){m.count=0;m.frustumCulled=false;this.group.add(m)}
   }
   async load(){
@@ -40,7 +41,7 @@ export class StreetTrees {
   update(position:Location){
     if(this.dirty||!this.anchor||distance(this.anchor,position)>35){
       this.anchor={...position};this.dirty=false
-      const nearby=this.trees.map(t=>({t,d:distance(position,t)})).filter(x=>x.d<220).sort((a,b)=>a.d-b.d).slice(0,this.max)
+      const nearby=this.trees.map(t=>({t,d:distance(position,t)})).filter(x=>x.d<300).sort((a,b)=>a.d-b.d).slice(0,this.max)
       nearby.forEach(({t},i)=>{
         const {x,z}=offset(position,t), h=t.height, radius=Math.max(0.7,h*0.25)
         this.matrix.position.set(x,h*0.28,z);this.matrix.scale.set(h*0.14,h*0.56,h*0.14);this.matrix.rotation.set(0,t.lng*1000,0);this.matrix.updateMatrix();this.trunk.setMatrixAt(i,this.matrix.matrix)

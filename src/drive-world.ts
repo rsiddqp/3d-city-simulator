@@ -44,6 +44,24 @@ function facadeTexture(modern:boolean){
   ctx.fillStyle=modern?'#c0c7c8':'#d2c3ab';ctx.fillRect(0,modern?0:5,128,modern?5:6);ctx.fillRect(inset-5,top+h+3,w+10,4)
  })
 }
+function paving(){
+ return texture(128,ctx=>{
+  ctx.fillStyle='#b4b2ab';ctx.fillRect(0,0,128,128)
+  for(let j=0;j<4;j++)for(let i=0;i<4;i++){ctx.fillStyle=['#b9b7af','#aaa9a3','#b1b1aa','#c2bfb5'][(i+j*3)%4];ctx.fillRect(i*32+1,j*32+1,30,30)}
+  ctx.strokeStyle='#888a8533';ctx.lineWidth=1;for(let i=0;i<128;i+=32){ctx.beginPath();ctx.moveTo(i,0);ctx.lineTo(i,128);ctx.moveTo(0,i);ctx.lineTo(128,i);ctx.stroke()}
+  for(let i=0;i<2200;i++){ctx.fillStyle=noise(i)>.5?'#ffffff12':'#20272a13';ctx.fillRect(noise(i+90)*128,noise(i+99)*128,1,1)}
+ })
+}
+function groundFloor(){
+ return texture(128,ctx=>{
+  ctx.fillStyle='#b4a28d';ctx.fillRect(0,0,128,128)
+  ctx.fillStyle='#293e45';ctx.fillRect(8,20,112,101);ctx.fillStyle='#56717b';ctx.fillRect(12,26,104,68)
+  ctx.fillStyle='#b4c4c14f';ctx.beginPath();ctx.moveTo(14,28);ctx.lineTo(35,28);ctx.lineTo(101,91);ctx.lineTo(81,91);ctx.fill()
+  ctx.fillStyle='#ddd4bd';ctx.fillRect(0,0,128,12);ctx.fillRect(0,103,128,25)
+  ctx.fillStyle='#34484c';for(const x of [41,86])ctx.fillRect(x,20,4,106)
+  ctx.fillStyle='#a4b2ac';ctx.fillRect(0,13,128,3)
+ })
+}
 function stipple(base:string,seed:number){
  return texture(128,ctx=>{ctx.fillStyle=base;ctx.fillRect(0,0,128,128)
   for(let i=0;i<4300;i++){ctx.fillStyle=noise(i+seed)>.5?'rgba(210,215,211,.075)':'rgba(22,24,29,.075)';ctx.fillRect(noise(i+seed+5000)*128,noise(i+seed+11000)*128,1.3,1.3)}
@@ -76,12 +94,13 @@ function strip(b:Batch,a:THREE.Vector3,c:THREE.Vector3,width:number,y:number,off
  const dx=c.x-a.x,dz=c.z-a.z,len=Math.hypot(dx,dz);if(len<.05)return
  const nx=-dz/len,nz=dx/len,h=width/2
  const v=(p:THREE.Vector3,o:number)=>new THREE.Vector3(p.x+nx*(offset+o),y,p.z+nz*(offset+o))
- quad(b,v(a,-h),v(c,-h),v(c,h),v(a,h),color,len/repeat,width/repeat)
+ const vs=[v(a,-h),v(c,-h),v(c,h),v(a,h)]
+ for(const i of [0,1,2,0,2,3])vertex(b,vs[i],vs[i].x/repeat,vs[i].z/repeat,color)
 }
-function disc(b:Batch,p:THREE.Vector3,r:number,y:number,color=white){
+function disc(b:Batch,p:THREE.Vector3,r:number,y:number,color=white,repeat=4){
  for(let i=0;i<10;i++){
   const a=i*Math.PI/5,c=(i+1)*Math.PI/5
-  for(const v of [new THREE.Vector3(p.x,y,p.z),new THREE.Vector3(p.x+Math.cos(c)*r,y,p.z+Math.sin(c)*r),new THREE.Vector3(p.x+Math.cos(a)*r,y,p.z+Math.sin(a)*r)])vertex(b,v,v.x/4,v.z/4,color)
+  for(const v of [new THREE.Vector3(p.x,y,p.z),new THREE.Vector3(p.x+Math.cos(c)*r,y,p.z+Math.sin(c)*r),new THREE.Vector3(p.x+Math.cos(a)*r,y,p.z+Math.sin(a)*r)])vertex(b,v,v.x/repeat,v.z/repeat,color)
  }
 }
 function segmentNear(a:THREE.Vector3,c:THREE.Vector3,r:number){
@@ -101,8 +120,8 @@ export class DriveWorld{
   const flat=(color:number,map?:THREE.Texture)=>new THREE.MeshStandardMaterial({color,roughness:.93,vertexColors:true,side:THREE.DoubleSide,...(map?{map}:{})})
   this.materials={
    old:flat(0xffffff,facadeTexture(false)),modern:flat(0xffffff,facadeTexture(true)),roof:flat(0xffffff,stipple('#b4b1a8',183)),
-   sidewalk:flat(0xffffff,stipple('#b4b2ab',12)),road:flat(0xffffff,stipple('#55595c',67)),path:flat(0xffffff,stipple('#a8a398',81)),
-   paint:flat(0xe7e5da),rail:flat(0x414c53),grass:flat(0xffffff,stipple('#77926a',123)),water:new THREE.MeshStandardMaterial({color:0x598899,roughness:.28,metalness:.18,side:THREE.DoubleSide}),
+   sidewalk:flat(0xffffff,paving()),storey:flat(0xffffff,groundFloor()),curb:flat(0xc1bfb8),road:flat(0xffffff,stipple('#55595c',67)),path:flat(0xffffff,stipple('#a8a398',81)),
+   paint:flat(0xe7e5da),rail:flat(0x414c53),wire:flat(0x4b5658),grass:flat(0xffffff,stipple('#77926a',123)),water:new THREE.MeshStandardMaterial({color:0x598899,roughness:.28,metalness:.18,side:THREE.DoubleSide}),
    shadow:new THREE.MeshBasicMaterial({color:0x243946,transparent:true,opacity:.085,depthWrite:false,side:THREE.DoubleSide})
   }
   const tex=stipple('#b2b0a6',28);tex.repeat.set(380,380)
@@ -135,7 +154,9 @@ export class DriveWorld{
      for(let i=0;i<ring.length;i++){
       const a=ring[i],c=ring[(i+1)%ring.length],len=a.distanceTo(c);if(len<.1)continue
       const v=(p:THREE.Vector2,y:number)=>new THREE.Vector3(p.x,y,p.y)
-      quad(wall,v(a,base),v(c,base),v(c,h),v(a,h),color,Math.max(1,Math.round(len/(modern?2.6:3.05))),Math.max(1,Math.round((h-base)/3.35)))
+      const first=base<.5&&h>5?3.3:base
+      if(first>base)quad(batches.storey,v(a,base),v(c,base),v(c,first),v(a,first),color,Math.max(1,Math.round(len/3.8)),1)
+      quad(wall,v(a,first),v(c,first),v(c,h),v(a,h),color,Math.max(1,Math.round(len/(modern?2.6:3.05))),Math.max(1,Math.round((h-first)/3.35)))
       // Low-frequency baked grounding shadow, not a real-time shadow-map pass.
       if(base<1&&Math.hypot(a.x,a.y)<240&&h<130){
        const shift=Math.min(52,h*.58),dx=shift*.78,dz=shift*.63
@@ -162,7 +183,8 @@ export class DriveWorld{
    const len=a.distanceTo(c),dir=c.clone().sub(a).normalize()
    if(r.kind==='path'){strip(batches.path,a,c,r.width+1.4,-.154,0,4);continue}
    if(r.kind==='rail'){
-    for(const side of [-.66,.66])strip(batches.rail,a,c,.095,-.072,side,5)
+    for(const side of [-.66,.66])strip(batches.rail,a,c,.115,-.055,side,5)
+    strip(batches.wire,a,c,.065,5.4,0,5)
     continue
    }
    strip(batches.sidewalk,a,c,r.width+4.6,-.15,0,4)
@@ -170,7 +192,11 @@ export class DriveWorld{
    for(const pt of [a,c]){
     const id=pt.x.toFixed(0)+','+pt.z.toFixed(0)+','+r.width
     if(joins.has(id))continue;joins.add(id)
-    disc(batches.sidewalk,pt,r.width/2+2.3,-.15);disc(batches.road,pt,r.width/2,-.095)
+    disc(batches.sidewalk,pt,r.width/2+2.3,-.15);disc(batches.road,pt,r.width/2,-.095,white,3)
+   }
+   // Kerb edges and longitudinal marking, with gaps near intersections.
+   if(len>12){const start=a.clone().addScaledVector(dir,Math.min(6,len*.22)),end=c.clone().addScaledVector(dir,-Math.min(6,len*.22))
+    for(const side of [-1,1])strip(batches.curb,start,end,.18,-.078,side*(r.width/2+.14),4)
    }
    // Representative road paint, physically scaled. Leave junction approach gaps.
    if(r.width>=8&&len>13){for(let d=4;d<len-4;d+=8){

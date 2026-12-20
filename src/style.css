@@ -70,3 +70,25 @@
 @media(max-width:650px){#drive-quality{padding-top:4px;font-size:9px}}
 .native-driving .wiki-panel.collapsed #guide-tabs{display:none}
 @media(max-width:650px){.native-driving .interact-place{bottom:284px}.native-driving .drive-panel{bottom:175px}.native-driving .toast{bottom:135px;max-width:78%}}
+/* Unified third-person HUD: place details are opened deliberately, never tiled over the view. */
+.native-driving .brand{padding:8px 12px;gap:8px}.native-driving .brand-mark{width:31px;height:31px;font-size:23px}.native-driving .brand h1{font-size:21px}
+.native-driving .location{top:79px;width:220px;padding:12px 14px;background:#132129e5}
+.native-driving .location .eyebrow,.native-driving .coordinates{display:none}
+.native-driving .location h2{margin:0 0 4px;font-size:16px}.native-driving .street-context{font-size:11px}
+.native-driving .route-stats{margin-top:6px;padding-top:7px}.native-driving .city-time{margin-top:6px}
+.native-driving .activity-pill{display:none}
+.native-driving .wiki-panel{top:79px;max-height:calc(100% - 210px)}
+.native-driving .wiki-panel.collapsed{width:auto;min-width:160px}.native-driving .wiki-panel.collapsed .panel-header{padding:8px 10px;gap:17px}
+.native-driving .wiki-panel.collapsed .eyebrow{font-size:8px}.native-driving .wiki-panel.collapsed h2{font-size:13px;margin:3px 0}
+.native-driving .controls{display:none}.native-driving .compass{min-width:0;padding:8px 11px}.native-driving .minimap{bottom:80px;width:146px}
+.native-driving .interact-place{bottom:43px;max-width:min(330px,45%);background:#102128e8}
+.native-driving .navigation-guide{top:75px}.native-driving .drive-panel{bottom:75px;width:178px;padding:11px 13px}
+#drive-quality.icon-btn{margin:0;width:auto;border:1px solid var(--line);padding:11px 10px;background:var(--panel);font-size:11px;white-space:nowrap}
+.integrity{display:flex;gap:6px;align-items:center;font-size:10px;margin-bottom:6px}.integrity b{font-size:11px;color:#b5e5c4}.integrity button{pointer-events:auto;font-size:10px;padding:3px 5px;border:1px solid #abc9bc50;border-radius:5px;margin-left:auto;color:#b5e5c4}.integrity button:disabled{opacity:.36;cursor:default}
+#traffic-rule{display:block;line-height:1.3;color:#bdc9cc}#traffic-rule[data-phase=red]{color:#ff9a91}#traffic-rule[data-phase=amber]{color:#ffcd80}#traffic-rule[data-phase=green]{color:#a0edbc}
+@media(max-width:650px){
+ .native-driving .topbar{gap:4px}.native-driving .brand{padding:7px;gap:4px}.native-driving .brand-mark{width:23px;height:23px;font-size:18px}.native-driving .brand h1{font-size:15px}.native-driving .brand p{font-size:8px}
+ #drive-quality.icon-btn{font-size:9px;padding:9px 5px}.native-driving .location{top:65px;width:166px;padding:9px}.native-driving .location h2{font-size:13px}.native-driving .route-stats{font-size:9px;gap:7px}.native-driving .route-stats strong{font-size:10px}
+ .native-driving .wiki-panel{top:65px;max-height:48vh}.native-driving .wiki-panel:not(.collapsed){top:180px;max-height:45vh}.native-driving .wiki-panel.collapsed{min-width:0;width:auto}.native-driving .wiki-panel.collapsed .panel-header{gap:5px;padding:7px}.native-driving .wiki-panel.collapsed .eyebrow{display:none}.native-driving .wiki-panel.collapsed h2{font-size:11px}
+ .native-driving .minimap{width:100px;bottom:170px}.native-driving .drive-panel{width:136px;bottom:170px;padding:8px 10px}.native-driving .interact-place{bottom:278px;max-width:calc(100% - 22px)}.native-driving:not(.driving) .interact-place{bottom:169px;max-width:calc(100% - 130px)}.native-driving .navigation-guide{top:152px;bottom:auto;max-width:48%;right:10px;left:auto;transform:none;margin:0}
+}
