@@ -182,7 +182,7 @@ const follow = () => {
     const now=performance.now()
     if(!dataCenter||distance(dataCenter,position)>125&&now-lastDriveMap>2800){
       dataCenter={...position};lastDriveMap=now
-      map.jumpTo({center:point(),zoom:16.35,pitch:0,bearing:0})
+      map.jumpTo({center:point(),zoom:roadZoom(),pitch:0,bearing:0})
     }
     return
   }
@@ -205,8 +205,18 @@ const follow = () => {
   )
   map.jumpTo(camera)
 }
+// Load at least ~620 m across the shorter viewport dimension so the
+// approach and the next tile are available together, even in portrait.
+function roadZoom(){
+ return Math.max(14,Math.min(16.35,Math.log2(Math.min(innerWidth,innerHeight)*99)))
+}
 function streetFloor(p:Location,heading:number,carMode:boolean){
  return sampleSurface(decks,p,surface.height,carMode,heading)
+}
+function canTraverse(p:Location,h:number){
+ const floor=streetFloor(p,h,true)
+ if(!floor||!floor.deck&&insideArea(p,waterAreas))return false
+ return canDriveAt(p,h,roads,q=>driveBlocked(q)||floor.height>.35&&!sampleSurface(decks,q,floor.height,true,h,false,.6,.35))
 }
 function footBlocked(p:Location){
  const floor=streetFloor(p,playerHeading,false)
@@ -658,11 +668,7 @@ function frame(now: number) {
       while(remaining>0){
         const step=Math.min(remaining,.025);remaining-=step
         const previous=next.position,velocity=next.speed
-        next=stepDrive(next,{throttle:f,steering:steering.value()||r,brake:braking},step,(p,h)=>{
-          const floor=streetFloor(p,h,true)
-          if(!floor||!floor.deck&&insideArea(p,waterAreas))return false
-          return canDriveAt(p,h,roads,q=>driveBlocked(q)||floor.height>.35&&!sampleSurface(decks,q,floor.height,true,h,false,.6,.35))
-        })
+        next=stepDrive(next,{throttle:f,steering:steering.value()||r,brake:braking},step,canTraverse)
         if(!isRoad(next.position,roads))next.speed*=Math.exp(-step*1.5)
         const hit=Math.abs(velocity)>.2?avatar.trafficImpact(previous,next.position,next.heading,velocity):undefined
         if(hit&&Math.abs(velocity)>.2){
@@ -740,7 +746,7 @@ function setOverview(value: boolean) {
 function reset() {
   frameWork.cancel('geography');frameWork.cancel('terrain');stopDriveView();walkSpeed=0;walkDirection=START_HEADING;surface=ground;decks=[];position={...START};walked=0;driven=0;skated=0;driving=false;skating=false;skate=undefined;pendingSkate=false;car=undefined;cameraHeading=START_HEADING;playerHeading=START_HEADING;trail=[{...START}];target=undefined;releaseInputs()
   if(overview)setOverview(false)
-  if(ready){relocating=true;driveDataDirty=true;driveGeoAt=undefined;lastGeoQuery=0;worldData={buildings:[],transport:[],water:[],parks:[]};map.jumpTo({center:point(),zoom:16.35,pitch:0,bearing:0});avatar.setSkateboard(false);avatar.update(position,START_HEADING,false,false,0);avatar.setVehicle(undefined,false,0,false);follow();loadBuildings()}
+  if(ready){relocating=true;driveDataDirty=true;driveGeoAt=undefined;lastGeoQuery=0;worldData={buildings:[],transport:[],water:[],parks:[]};map.jumpTo({center:point(),zoom:roadZoom(),pitch:0,bearing:0});avatar.setSkateboard(false);avatar.update(position,START_HEADING,false,false,0);avatar.setVehicle(undefined,false,0,false);follow();loadBuildings()}
   wikiAt=undefined;lastWiki=0;footAt=undefined;updateHud();void refreshWiki(true);void refreshFootfall(true);updateActivityDensity()
   notice('Returned to Flagstaff Gardens')
 }
@@ -832,7 +838,7 @@ async function initialize() {
   try {
     map=new maplibregl.Map({
       container:'map',style,
-      center:START,zoom:16.35,pitch:0,maxPitch:80,maxZoom:23,bearing:0,
+      center:START,zoom:roadZoom(),pitch:0,maxPitch:80,maxZoom:23,bearing:0,
       maxTileCacheZoomLevels:8,fadeDuration:180,
       maxBounds:[[BOUNDS.minLng,BOUNDS.minLat],[BOUNDS.maxLng,BOUNDS.maxLat]],
       dragPan:false,dragRotate:false,scrollZoom:false,touchZoomRotate:false,doubleClickZoom:false,boxZoom:false,keyboard:false,
@@ -879,7 +885,7 @@ async function initialize() {
     const candidate={lng:event.lngLat.lng,lat:event.lngLat.lat}
     if(blockAt(candidate)){notice('Choose a street or open space');return}
     activeWiki?.abort();frameWork.cancel('geography');frameWork.cancel('terrain');relocating=true;worldData={buildings:[],transport:[],water:[],parks:[]};driveGeoAt=undefined;lastGeoQuery=0;driveDataDirty=true;walkSpeed=0;driving=false;skating=false;skate=undefined;pendingSkate=false;car=undefined;avatar.setSkateboard(false);stopDriveView();surface=ground;decks=[];position=candidate;selectedPlace=undefined;footAt=undefined;trail=[{...position}];wikiAt=undefined;lastWiki=0
-    map.jumpTo({center:point(),zoom:16.35,pitch:0,bearing:0});setOverview(false);avatar.update(position,playerHeading,false,false,0);avatar.setVehicle(car,false,0,false);follow();updateHud();void refreshWiki(true)
+    map.jumpTo({center:point(),zoom:roadZoom(),pitch:0,bearing:0});setOverview(false);avatar.update(position,playerHeading,false,false,0);avatar.setVehicle(car,false,0,false);follow();updateHud();void refreshWiki(true)
   })
 }
 void initialize()

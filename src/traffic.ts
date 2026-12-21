@@ -1,3 +1,4 @@
+import {transportLines} from './bridge-lines.ts'
 import {gradeBridges,heightOn,type Profile} from './elevation.ts'
 import * as THREE from 'three'
 import type { MapGeoJSONFeature } from 'maplibre-gl'
@@ -13,13 +14,11 @@ const roadWidths:Record<string,number>={motorway:16,trunk:16,primary:13,secondar
 const random=(seed:number)=>{const n=Math.sin(seed*91.775+0.37)*43758.5453;return n-Math.floor(n)}
 export function streetSegments(features:MapGeoJSONFeature[],p:Location,radius=170):StreetSegment[]{
  const result:StreetSegment[]=[],seen=new Set<string>()
- for(const f of features){
-  const g=f.geometry,cls=String(f.properties?.class),sub=String(f.properties?.subclass)
-  if(f.properties?.brunnel==='tunnel')continue
+ for(const {f,line} of transportLines(features)){
+  const cls=String(f.properties?.class),sub=String(f.properties?.subclass)
   const kind=roadWidths[cls]?'road':['path','pedestrian'].includes(cls)?'path':cls==='transit'&&['tram','light_rail'].includes(sub)?'rail':undefined
   if(!kind)continue
-  const lines=g.type==='LineString'?[g.coordinates]:g.type==='MultiLineString'?g.coordinates:[]
-  for(const line of lines)for(let i=1;i<line.length;i++){
+  for(let i=1;i<line.length;i++){
    const backwards=String(f.properties?.oneway)==='-1',from=backwards?line[i]:line[i-1],to=backwards?line[i-1]:line[i]
    const a={lng:from[0],lat:from[1]},b={lng:to[0],lat:to[1]},length=distance(a,b)
    if(length<.1||!Number.isFinite(length))continue

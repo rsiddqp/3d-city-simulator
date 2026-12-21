@@ -150,35 +150,68 @@ function strip(b:Batch,a:THREE.Vector3,c:THREE.Vector3,width:number,y:number,off
  const vs=[v(a,-h),v(c,-h),v(c,h),v(a,h)]
  for(const i of [0,1,2,0,2,3])vertex(b,vs[i],vs[i].x/repeat,vs[i].z/repeat,color)
 }
+// Intersect adjacent edge offsets at bends instead of covering the seam
+// with a horizontal disk that cuts across the slope.
+type Joint={r:StreetSegment;start:boolean}
+const jointKey=(r:StreetSegment,p:Location)=>r.kind+':'+p.lng.toFixed(6)+','+p.lat.toFixed(6)
+function bridgeJoints(segments:StreetSegment[]){
+ const joints=new Map<string,Joint[]>()
+ for(const r of segments)if(r.bridge)for(const start of [true,false]){
+  const key=jointKey(r,start?r.a:r.b),list=joints.get(key)||[]
+  list.push({r,start});joints.set(key,list)
+ }
+ return joints
+}
+function joinNormal(joints:Map<string,Joint[]>,r:StreetSegment,start:boolean,normal:THREE.Vector3){
+ const list=joints.get(jointKey(r,start?r.a:r.b))
+ if(list?.length!==2)return
+ const other=list.find(j=>j.r!==r)
+ if(!other||other.r.width!==r.width)return
+ const tangent=local(other.r.a,other.r.b).normalize()
+ if(other.start===start)tangent.negate()
+ const n=new THREE.Vector3(-tangent.z,0,tangent.x)
+ const scale=1+normal.dot(n)
+ if(scale<.65)return
+ return n.add(normal).multiplyScalar(1/scale)
+}
 // Subdivide long map edges so a bridge represented by just two endpoints
 // still has a smooth rise. Use the same metre profile as the controller.
-function drawSpan(b:Record<string,Batch>,r:StreetSegment,a:THREE.Vector3,c:THREE.Vector3,origin:Location,inLane:(p:Location)=>boolean){
+function drawSpan(b:Record<string,Batch>,r:StreetSegment,a:THREE.Vector3,c:THREE.Vector3,origin:Location,inLane:(p:Location)=>boolean,joints:Map<string,Joint[]>){
  const dir=c.clone().sub(a).normalize(),normal=new THREE.Vector3(-dir.z,0,dir.x)
  const road=r.kind==='road',half=r.width/2+(road?1.8:0)
  const steps=Math.max(2,Math.ceil(r.length/3))
  const point=(t:number)=>a.clone().lerp(c,t).setY(deckHeight(r,t*r.length))
- const edge=(p:THREE.Vector3,offset:number,h:number)=>p.clone().addScaledVector(normal,offset).setY(p.y+h)
+ const start=joinNormal(joints,r,true,normal),end=joinNormal(joints,r,false,normal)
+ const edge=(p:THREE.Vector3,offset:number,h:number)=>{
+  const n=p===first?start:p===last?end:undefined
+  return p.clone().addScaledVector(n??normal,offset).setY(p.y+h)
+ }
+ const first=point(0),last=point(1)
+ const ribbon=(batch:Batch,u:THREE.Vector3,v:THREE.Vector3,width:number,h:number,o=0,repeat=5)=>{
+  const pts=[edge(u,o-width/2,h),edge(v,o-width/2,h),edge(v,o+width/2,h),edge(u,o+width/2,h)]
+  for(const i of [0,1,2,0,2,3])vertex(batch,pts[i],pts[i].x/repeat,pts[i].z/repeat,white)
+ }
  for(let i=0;i<steps;i++){
-  const u=point(i/steps),v=point((i+1)/steps)
+  const u=i===0?first:point(i/steps),v=i===steps-1?last:point((i+1)/steps)
   if(r.kind==='rail'){
-   for(const side of [-.66,.66])strip(b.rail,u,v,.115,.01,side)
-   strip(b.wire,u,v,.065,5.4)
+   for(const side of [-.66,.66])ribbon(b.rail,u,v,.115,.01,side)
+   ribbon(b.wire,u,v,.065,5.4)
    continue
   }
-  strip(b.sidewalk,u,v,2*half,-.095)
+  ribbon(b.sidewalk,u,v,2*half,-.095)
   if(road){
-   strip(b.road,u,v,r.width,-.075,0,3)
-   if(r.width>=8&&i%3===1)strip(b.paint,u,v,.115,-.057)
+   ribbon(b.road,u,v,r.width,-.075,0,3)
+   if(r.width>=8&&i%3===1)ribbon(b.paint,u,v,.115,-.057)
   }
   if(road&&Math.min(u.y,v.y)>1.25){
    // Longitudinal girders follow the slope under the slab.
    for(const offset of [-half*.72,0,half*.72]){
-    strip(b.rail,u,v,.36,-.83,offset)
+    ribbon(b.rail,u,v,.36,-.83,offset)
     quad(b.rail,edge(u,offset,-.55),edge(v,offset,-.55),edge(v,offset,-.83),edge(u,offset,-.83))
    }
   }
   // Fascia and soffit, including the underside visible from a path below.
-  strip(b.curb,u,v,2*half,-.57)
+  ribbon(b.curb,u,v,2*half,-.57)
   for(const side of [-1,1]){
    const offset=side*half
    const l=edge(u,offset,0),h=edge(v,offset,0)
@@ -193,6 +226,7 @@ function drawSpan(b:Record<string,Batch>,r:StreetSegment,a:THREE.Vector3,c:THREE
  }
  // Join bends across the narrow wedge outside the curve.
  if(r.kind!=='rail')for(const t of [0,1]){
+  if(t===0?start:end)continue
   const p=point(t)
   disc(b.sidewalk,p,half,p.y-.102)
   if(road)disc(b.road,p,r.width/2,p.y-.082,white,3)
@@ -215,6 +249,7 @@ export class DriveWorld{
  private terrain=new THREE.Group()
  private anchor?:Location
  private lastBuild=0
+ private builtSpans=new Map<string,StreetSegment>()
  private requested?:Location
  private landmarks=new DistrictLandmarks()
  private materials:Record<string,THREE.Material>
@@ -262,7 +297,17 @@ export class DriveWorld{
  needsRefresh(position:Location){return !this.anchor||distance(this.anchor,position)>150}
  receive(data:WorldData,position:Location,force=false){
   if(!data.buildings.length||!data.transport.length)return false
-  if(!force&&!this.needsRefresh(position)&&performance.now()-this.lastBuild<60000)return true
+  // A neighbouring tile can complete an approach without the player
+  // travelling far enough to trigger normal terrain streaming.
+  if(!force&&!this.needsRefresh(position)&&performance.now()-this.lastBuild<60000){
+   const changed=data.segments?.some(s=>{
+    if(!s.bridge)return false
+    const old=this.builtSpans.get(s.key)
+    if(old&&[0,.5,1].every(t=>Math.abs(deckHeight(s,s.length*t)-deckHeight(old,old.length*t))<.03))return false
+    return segmentNear(local(position,s.a),local(position,s.b),260)
+   })
+   if(!changed)return true
+  }
   if(!force&&this.requested&&distance(this.requested,position)<200&&frameWork.has('terrain'))return true
   this.requested={...position}
   const job=this.build(data,{...position})
@@ -410,6 +455,7 @@ export class DriveWorld{
    }
   }
   const roads=data.segments??streetSegments(data.transport,position,radius+100)
+  const joints=bridgeJoints(roads)
   const inLane=laneIndex(roads)
   const joins=new Set<string>()
   for(const r of roads){
@@ -417,7 +463,7 @@ export class DriveWorld{
    const a=local(position,r.a),c=local(position,r.b)
    if(!segmentNear(a,c,radius))continue
    const len=a.distanceTo(c),dir=c.clone().sub(a).normalize()
-   if(r.bridge){drawSpan(batches,r,a,c,position,inLane);continue}
+   if(r.bridge){drawSpan(batches,r,a,c,position,inLane,joints);continue}
    if(r.kind==='path'){if(!data.detail?.sidewalk({lng:(r.a.lng+r.b.lng)/2,lat:(r.a.lat+r.b.lat)/2}))strip(batches.path,a,c,r.width+1.4,-.154,0,4);continue}
    if(r.kind==='rail'){
     for(const side of [-.66,.66])strip(batches.rail,a,c,.115,-.008,side,5)
@@ -425,6 +471,12 @@ export class DriveWorld{
     continue
    }
    const surveyed=!!data.detail?.road({lng:(r.a.lng+r.b.lng)/2,lat:(r.a.lat+r.b.lat)/2})
+   // A measured midpoint does not imply coverage up to the abutment.
+   // Keep a connecting surface through the last metres on both banks.
+   if(surveyed)for(const [pt,sign] of [[a,1],[c,-1]] as const){
+    if(!joints.has(jointKey(r,sign===1?r.a:r.b)))continue
+    strip(batches.road,pt,pt.clone().addScaledVector(dir,sign*Math.min(len,16)),r.width,-.014,0,3)
+   }
    if(!surveyed){strip(batches.sidewalk,a,c,r.width+4.6,-.15,0,4)
    strip(batches.road,a,c,r.width,-.095,0,3)
    for(const pt of [a,c]){
@@ -450,6 +502,7 @@ export class DriveWorld{
    for(const [key,b] of Object.entries(batches)){yield;const mesh=materialMesh(b,this.materials[key]);if(mesh){if(key==='shadow')mesh.renderOrder=2;next.add(mesh)}}
    if(next.children.length===1&&!plazas.children.length)return
   this.group.remove(this.terrain);this.terrain.traverse(o=>{if(o instanceof THREE.Mesh)o.geometry.dispose()});this.terrain=next;this.group.add(next)
+  this.builtSpans=new Map(roads.filter(r=>r.bridge).map(r=>[r.key,r]))
   this.anchor={...position};this.lastBuild=performance.now();this.requested=undefined;committed=true
   }finally{if(!committed)next.traverse(o=>{if(o instanceof THREE.Mesh)o.geometry.dispose()})}
  }

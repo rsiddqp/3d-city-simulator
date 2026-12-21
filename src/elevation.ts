@@ -3,14 +3,17 @@ import type {StreetSegment} from './traffic.ts'
 
 // OpenMapTiles layer is an ordering, not a height. Estimate one clearance
 // per layer and limit the approach grade on short spans.
-export type Profile={start:number;end:number;limit:number;crest:number}
-type Node={cost:number;crest?:number;edges:{to:Node;length:number}[]}
+export type Profile={start:number;end:number;limit:number;crest:number;capA?:number;capB?:number}
+type Node={cost:number;cap:number;crest?:number;edges:{to:Node;length:number}[]}
 export function gradeBridges(segments:StreetSegment[]){
  const nodes=new Map<string,Node>()
+ // A change of layer along a ramp is not an abutment. Only a shared
+ // endpoint joins levels. Lines merely crossing in plan stay independent.
+ const key=(s:StreetSegment,p:Location)=>[s.kind,p.lng.toFixed(6),p.lat.toFixed(6)].join('/')
  function node(s:StreetSegment,p:Location){
-  const id=[s.kind,s.layer||1,p.lng.toFixed(6),p.lat.toFixed(6)].join('/')
+  const id=key(s,p)
   let n=nodes.get(id)
-  if(!n){n={cost:Infinity,edges:[]};nodes.set(id,n)}
+  if(!n){n={cost:Infinity,cap:Infinity,edges:[]};nodes.set(id,n)}
   return n
  }
  const spans=segments.filter(s=>s.bridge)
@@ -19,9 +22,18 @@ export function gradeBridges(segments:StreetSegment[]){
   a.edges.push({to:b,length:s.length})
   b.edges.push({to:a,length:s.length})
  }
+ if(!spans.length)return
+ const ends=new Set(spans.flatMap(s=>[s.a.lng,s.b.lng]))
+ for(const s of segments)if(!s.bridge){
+  for(const p of [s.a,s.b]){
+   if(!ends.has(p.lng))continue
+   const n=nodes.get(key(s,p))
+   if(n)n.cost=0
+  }
+ }
  // Propagate distances from abutments through internal vertices. Cycles
  // with no abutment stay at their layer height.
- const queue=[...nodes.values()].filter(n=>n.edges.length===1)
+ const queue=[...nodes.values()].filter(n=>n.cost===0||n.edges.every(e=>e.to===n.edges[0].to))
  for(const n of queue)n.cost=0
  for(let i=0;i<queue.length;i++){
   const n=queue[i]
@@ -46,8 +58,24 @@ export function gradeBridges(segments:StreetSegment[]){
   for(const u of group)u.crest=crest
  }
  for(const s of spans){
-  const start=node(s,s.a).cost,end=node(s,s.b).cost
+  const a=node(s,s.a),b=node(s,s.b),start=a.cost,end=b.cost
   s.profile={start,end,crest:node(s,s.a).crest!,limit:5.6*Math.max(1,Math.min(4,s.layer||1))}
+  a.cap=Math.min(a.cap,deckHeight(s,0))
+  b.cap=Math.min(b.cap,deckHeight(s,s.length))
+ }
+ // Weld diverging ramps to a common elevation, propagating constraints
+ // through short edges so neither side can create a vertical step.
+ const pending=[...nodes.values()]
+ for(let i=0;i<pending.length;i++){
+  const n=pending[i]
+  for(const {to,length} of n.edges){
+   const cap=n.cap+length*.11
+   if(cap<to.cap){to.cap=cap;pending.push(to)}
+  }
+ }
+ for(const s of spans){
+  s.profile!.capA=node(s,s.a).cap
+  s.profile!.capB=node(s,s.b).cap
  }
 }
 export function deckHeight(s:StreetSegment,along:number){
@@ -58,7 +86,7 @@ export function deckHeight(s:StreetSegment,along:number){
  const gap=Number.isFinite(g.crest)?2*(g.crest-Math.min(from,to)):Infinity
  const run=Math.min(from,to)-Math.max(0,12-gap)**2/48
  const t=Math.min(1,Math.max(0,run/(g.limit*14)))
- return g.limit*t*t*(3-2*t)
+ return Math.min(g.limit*t*t*(3-2*t),(g.capA??Infinity)+along*.11,(g.capB??Infinity)+(s.length-along)*.11)
 }
 export function projectSegment(s:StreetSegment,p:Location){
  const scale=111195*Math.cos(p.lat*Math.PI/180)
