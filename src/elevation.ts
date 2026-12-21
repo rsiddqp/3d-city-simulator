@@ -1,0 +1,111 @@
+import type {Location} from './geo.ts'
+import type {StreetSegment} from './traffic.ts'
+
+// OpenMapTiles layer is an ordering, not a height. Estimate one clearance
+// per layer and limit the approach grade on short spans.
+export type Profile={start:number;end:number;limit:number;crest:number}
+type Node={cost:number;crest?:number;edges:{to:Node;length:number}[]}
+export function gradeBridges(segments:StreetSegment[]){
+ const nodes=new Map<string,Node>()
+ function node(s:StreetSegment,p:Location){
+  const id=[s.kind,s.layer||1,p.lng.toFixed(6),p.lat.toFixed(6)].join('/')
+  let n=nodes.get(id)
+  if(!n){n={cost:Infinity,edges:[]};nodes.set(id,n)}
+  return n
+ }
+ const spans=segments.filter(s=>s.bridge)
+ for(const s of spans){
+  const a=node(s,s.a),b=node(s,s.b)
+  a.edges.push({to:b,length:s.length})
+  b.edges.push({to:a,length:s.length})
+ }
+ // Propagate distances from abutments through internal vertices. Cycles
+ // with no abutment stay at their layer height.
+ const queue=[...nodes.values()].filter(n=>n.edges.length===1)
+ for(const n of queue)n.cost=0
+ for(let i=0;i<queue.length;i++){
+  const n=queue[i]
+  for(const {to,length} of n.edges){
+   const cost=n.cost+length
+   if(cost<to.cost&&cost<220){to.cost=cost;queue.push(to)}
+  }
+ }
+ // Use a shared crest across a connected span, so splitting an edge
+ // at a tile vertex cannot introduce an artificial dip in the surface.
+ for(const n of nodes.values()){
+  if(n.crest!==undefined)continue
+  const group=[n];n.crest=0
+  let crest=0
+  for(let i=0;i<group.length;i++){
+   const u=group[i]
+   for(const {to,length} of u.edges){
+    crest=Math.max(crest,(u.cost+length+to.cost)/2)
+    if(to.crest===undefined){group.push(to);to.crest=0}
+   }
+  }
+  for(const u of group)u.crest=crest
+ }
+ for(const s of spans){
+  const start=node(s,s.a).cost,end=node(s,s.b).cost
+  s.profile={start,end,crest:node(s,s.a).crest!,limit:5.6*Math.max(1,Math.min(4,s.layer||1))}
+ }
+}
+export function deckHeight(s:StreetSegment,along:number){
+ const g=s.profile
+ if(!g)return 0
+ const from=g.start+along,to=g.end+s.length-along
+ // Round the crest when the two approaches meet before the full rise.
+ const gap=Number.isFinite(g.crest)?2*(g.crest-Math.min(from,to)):Infinity
+ const run=Math.min(from,to)-Math.max(0,12-gap)**2/48
+ const t=Math.min(1,Math.max(0,run/(g.limit*14)))
+ return g.limit*t*t*(3-2*t)
+}
+export function projectSegment(s:StreetSegment,p:Location){
+ const scale=111195*Math.cos(p.lat*Math.PI/180)
+ const x=(p.lng-s.a.lng)*scale,z=(p.lat-s.a.lat)*111195
+ const dx=(s.b.lng-s.a.lng)*scale,dz=(s.b.lat-s.a.lat)*111195
+ const t=Math.max(0,Math.min(1,(x*dx+z*dz)/(dx*dx+dz*dz||1)))
+ return {along:t*s.length,d:Math.hypot(x-t*dx,z-t*dz)}
+}
+export function heightOn(s:StreetSegment,p:Location){
+ return s.profile?deckHeight(s,projectSegment(s,p).along):0
+}
+export type Surface={height:number;grade:number;deck?:StreetSegment}
+export const ground:Surface={height:0,grade:0}
+export function sampleSurface(decks:StreetSegment[],p:Location,previous:number,vehicle:boolean,heading:number,spawn=false,tolerance=.35,margin=0):Surface|undefined{
+ let best=Infinity,result:Surface|undefined
+ for(const s of decks){
+  if(!s.profile||s.kind==='rail'||vehicle&&s.kind!=='road')continue
+  const half=s.width/2+margin+(s.kind==='road'&&!vehicle?1.8:0)
+  const pad=half/87000
+  if(p.lng<Math.min(s.a.lng,s.b.lng)-pad||p.lng>Math.max(s.a.lng,s.b.lng)+pad||p.lat<Math.min(s.a.lat,s.b.lat)-pad||p.lat>Math.max(s.a.lat,s.b.lat)+pad)continue
+  const {along,d}=projectSegment(s,p)
+  if(d>half)continue
+  const height=deckHeight(s,along),diff=Math.abs(height-previous)
+  if(!spawn&&diff>tolerance)continue
+  const score=d+(spawn?0:diff*3)
+  if(score>=best)continue
+  const a=Math.max(0,along-1),b=Math.min(s.length,along+1)
+  const grade=(deckHeight(s,b)-deckHeight(s,a))/(b-a)*Math.cos((heading-s.heading)*Math.PI/180)
+  result={height,grade,deck:s};best=score
+ }
+ // Leave the deck only at an approach. Passing below a high span
+ // preserves the ground route, including paths without a mapped centreline.
+ return result??(previous<=.35||spawn?ground:undefined)
+}
+
+export function overhead(decks:StreetSegment[],p:Location,floor:number){
+ let ceiling=Infinity
+ for(const s of decks){
+  if(s.kind==='rail'||!s.profile)continue
+  const half=s.width/2+(s.kind==='road'?1.8:0)
+  const pad=half/87000
+  if(p.lng<Math.min(s.a.lng,s.b.lng)-pad||p.lng>Math.max(s.a.lng,s.b.lng)+pad||p.lat<Math.min(s.a.lat,s.b.lat)-pad||p.lat>Math.max(s.a.lat,s.b.lat)+pad)continue
+  const q=projectSegment(s,p)
+  if(q.d<=half){
+   const y=deckHeight(s,q.along)
+   if(y>floor+2.55)ceiling=Math.min(ceiling,y)
+  }
+ }
+ return ceiling
+}

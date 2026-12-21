@@ -1,3 +1,4 @@
+import {heightOn} from './elevation.ts'
 import {laneIndex} from './driving.ts'
 import {distance,move,type Location} from './geo.ts'
 import {bearing} from './navigation.ts'
@@ -47,6 +48,13 @@ export class TrafficSimulation{
  private environment:TrafficEnvironment={}
  private routes=new Map<string,Leg|null>()
  private focusHeading=0
+ playerHeight=0
+ height(a:TrafficActor){
+  const l=a.leg
+  if(!l.next)return heightOn(l.edge.segment,a.position)
+  const t=Math.min(1,a.along/(l.length||1))
+  return heightOn(l.edge.segment,l.points[0])*(1-t)+heightOn(l.next.segment,l.points[l.points.length-1])*t
+ }
  private playerCar?:Location
  private counter=0
  private seed=91823
@@ -81,7 +89,7 @@ export class TrafficSimulation{
   for(const site of sites){
    if(distance(site.position,p)>650)continue
    const approaches:Edge[]=[]
-   const candidates=this.edges.filter(e=>e.segment.kind==='road'&&e.segment.width>=5&&Math.abs(e.end.lng-site.position.lng)<.00028&&Math.abs(e.end.lat-site.position.lat)<.00023&&distance(e.end,site.position)<24&&e.segment.length>3)
+   const candidates=this.edges.filter(e=>e.segment.kind==='road'&&e.segment.width>=5&&heightOn(e.segment,e.end)<.5&&Math.abs(e.end.lng-site.position.lng)<.00028&&Math.abs(e.end.lat-site.position.lat)<.00023&&distance(e.end,site.position)<24&&e.segment.length>3)
    for(const e of candidates.sort((a,b)=>distance(a.end,site.position)-distance(b.end,site.position))){
     if(approaches.some(x=>Math.abs(delta(x.heading,e.heading))<38))continue
     approaches.push(e);if(approaches.length>=4)break
@@ -90,7 +98,7 @@ export class TrafficSimulation{
   }
   // Conservative offline fallback only when no official inventory was loaded.
   if(environment.signals===undefined)for(const [key,edges] of this.graph){
-   const roads=edges.filter(e=>e.segment.kind==='road'&&e.segment.width>=8)
+   const roads=edges.filter(e=>e.segment.kind==='road'&&e.segment.width>=8&&heightOn(e.segment,e.start)<.5)
    const unique=roads.filter((e,i)=>!roads.slice(0,i).some(x=>Math.abs(delta(x.heading,e.heading))<38))
    if(unique.length!==4||[...this.junctions.values()].some(j=>distance(j.position,roads[0].start)<45))continue
    this.junctions.set(key,{position:roads[0].start,kind:'INT',approaches:unique.map(e=>directed(e.segment,e.dir===1?-1:1)),axis:roads[0].heading})
@@ -125,7 +133,8 @@ export class TrafficSimulation{
    const center=move(e.start,e.heading,inset+len*i/n)
    const nominal=k==='car'?-Math.min(e.segment.width*.30,4):e.segment.kind==='path'?0:side*(e.segment.width/2+1.1)
    let offsets=k==='car'?[-3.6,-4.8,-2.3,-6.1,-1.7,-7.4]:e.segment.kind==='path'?[0,.5,-.5,1,-1,2,-2]:Array.from({length:35},(_,j)=>side*(1.5+j*.6))
-   if(!env.covers?.(center))offsets=[nominal,...offsets]
+   if(e.segment.bridge)offsets=[nominal]
+   else if(!env.covers?.(center))offsets=[nominal,...offsets]
    const candidates=offsets.map(o=>({o,p:move(center,e.heading+90,o)})).filter(x=>!this.blocked(x.p)&&(k!=='pedestrian'||!env.road?.(x.p)||e.segment.kind==='path'&&e.segment.length<14))
    const actual=candidates.filter(x=>k==='car'?env.road?.(x.p):env.sidewalk?.(x.p))
    // An OSM footpath is already a valid pedestrian corridor. For roads prefer
@@ -140,11 +149,12 @@ export class TrafficSimulation{
  }
  private options(e:Edge,k:ActorKind){
   const key=e.segment.key+'|'+e.dir+'|'+k;const cached=this.optionCache.get(key);if(cached)return cached
-  const connected=adjacent(e.end).flatMap(key=>this.graph.get(key)||[]).filter(n=>allowed(n,k)&&distance(e.end,n.start)<2.8)
+  const level=(n:Edge)=>Math.abs(heightOn(e.segment,e.end)-heightOn(n.segment,n.start))<.6
+  const connected=adjacent(e.end).flatMap(key=>this.graph.get(key)||[]).filter(n=>allowed(n,k)&&level(n)&&distance(e.end,n.start)<2.8)
   if(connected.some(n=>n.segment.key!==e.segment.key)||k==='tram'){this.optionCache.set(key,connected);return connected}
   const x=Math.round(e.end.lng*65000),y=Math.round(e.end.lat*65000),near:Edge[]=[]
   for(let i=-7;i<=7;i++)for(let j=-7;j<=7;j++)near.push(...this.graph.get((x+i)+','+(y+j))||[])
-  const nearby=near.filter(n=>allowed(n,k)&&n.segment.key!==e.segment.key&&distance(e.end,n.start)<(k==='car'?7:5)&&Math.abs(delta(n.heading,e.heading))<70);const result=[...connected,...nearby];this.optionCache.set(key,result);return result
+  const nearby=near.filter(n=>allowed(n,k)&&level(n)&&n.segment.key!==e.segment.key&&distance(e.end,n.start)<(k==='car'?7:5)&&Math.abs(delta(n.heading,e.heading))<70);const result=[...connected,...nearby];this.optionCache.set(key,result);return result
  }
  private choose(a:TrafficActor){
   const e=a.leg.edge,end=a.leg.points[a.leg.points.length-1]
@@ -274,14 +284,14 @@ export class TrafficSimulation{
    const l=a.leg,remaining=l.length-a.along,vehicle=a.kind!=='pedestrian'
    let desired=a.retiring?0:a.cruise*(vehicle?1-this.rain*.19:1-this.rain*.08)
    if(vehicle){
-    const s=!l.next&&remaining<18?this.signalAt(l.edge.end,l.edge.heading):undefined
+    const s=!l.next&&remaining<18&&heightOn(l.edge.segment,l.edge.end)<.5?this.signalAt(l.edge.end,l.edge.heading):undefined
     if(s&&!s.green)desired=Math.min(desired,Math.sqrt(Math.max(0,remaining-.15)*5.5))
     if(l.next)desired=Math.min(desired,a.kind==='tram'?5:4.2)
     if(s&&!l.next&&remaining<12&&this.actors.some(b=>b!==a&&b.kind!=='pedestrian'&&b.leg.next&&distance(b.position,l.edge.end)<8))desired=Math.min(desired,Math.sqrt(Math.max(0,remaining-.1)*4))
     for(const b of this.actors){
      if(a===b||b.kind==='pedestrian')continue
      const dx=(b.position.lng-a.position.lng)*88000,dz=(b.position.lat-a.position.lat)*111195
-     if(Math.abs(dx)>29||Math.abs(dz)>29)continue
+     if(Math.abs(dx)>29||Math.abs(dz)>29||Math.abs(this.height(a)-this.height(b))>2.4)continue
      const moveHeading=motion.get(a.id)!,h=moveHeading*Math.PI/180,long=dx*Math.sin(h)+dz*Math.cos(h),side=Math.abs(dx*Math.cos(h)-dz*Math.sin(h))
      const gap=(a.kind==='tram'?6:2)+(b.kind==='tram'?6:2)+1.2
      const same=Math.abs(delta(motion.get(b.id)!,moveHeading))<50
@@ -290,7 +300,7 @@ export class TrafficSimulation{
      // of both actors waiting forever at perpendicular headings.
      else if(!same&&long>0&&long<gap&&side<1.35&&(!l.next&&b.leg.next||!!l.next===!!b.leg.next&&a.id>b.id))desired=Math.min(desired,Math.max(1.1,(long-gap*.55)*1.4))
     }
-    if(player){const d=distance(a.position,player),ang=Math.abs(delta(bearing(a.position,player),sample(a.leg,a.along).heading))*Math.PI/180;if(Math.cos(ang)>0&&Math.abs(d*Math.sin(ang))<1.7&&d<13)desired=Math.min(desired,Math.max(0,(d-(a.kind==='tram'?8:4.5))*1.3))}
+    if(player&&Math.abs(this.height(a)-this.playerHeight)<2.4){const d=distance(a.position,player),ang=Math.abs(delta(bearing(a.position,player),sample(a.leg,a.along).heading))*Math.PI/180;if(Math.cos(ang)>0&&Math.abs(d*Math.sin(ang))<1.7&&d<13)desired=Math.min(desired,Math.max(0,(d-(a.kind==='tram'?8:4.5))*1.3))}
    }
    if(a.dwell>0){a.dwell-=dt;desired=0}
    if(a.impact>0){a.impact-=dt;desired=0}
@@ -319,6 +329,7 @@ export class TrafficSimulation{
  impact(previous:Location,next:Location,h:number,speed:number):TrafficImpact|undefined{
   let hit:TrafficImpact|undefined
   for(const a of this.actors){
+   if(Math.abs(this.height(a)-this.playerHeight)>2.4)continue
    const d=distance(next,a.position),angle=delta(bearing(next,a.position),h)*Math.PI/180
    const long=Math.abs(d*Math.cos(angle)),side=Math.abs(d*Math.sin(angle))
    const threshold=a.kind==='pedestrian'?2.2:a.kind==='tram'?8:3.6

@@ -110,13 +110,26 @@ export class AvatarLayer implements CustomLayerInterface {
     this.avatar.rotation.y = -heading * Math.PI / 180
     if (!this.driveRenderer?.enabled && (this.walking||this.traffic.group.visible)) this.map?.triggerRepaint()
   }
+  private floor=0
+  private slope=0
+  setFloor(y:number,grade:number,ceiling:number,jump:number){
+    this.floor=y;this.slope=grade
+    this.traffic.setPlayerHeight(y)
+    this.avatar.position.y=y+jump
+    this.skateboard.rotation.x=Math.atan(grade)
+    if(this.driveRenderer){
+      this.driveRenderer.elevation=y
+      this.driveRenderer.grade=grade
+      this.driveRenderer.ceiling=ceiling
+    }
+  }
   setLift(y:number){this.avatar.position.y=y}
   setSkateboard(enabled:boolean){this.setLift(0);this.skating=enabled;this.skateboard.visible=enabled}
   setFurniture(features:MapGeoJSONFeature[],occupied:(p:Location)=>boolean) { this.trees.setLanes(occupied);this.furniture.receive(features,this.position,occupied);if(!this.driveRenderer?.enabled)this.map?.triggerRepaint() }
   setFacades(features:MapGeoJSONFeature[]){if(!this.driveRenderer?.enabled)this.facades.receive(features,this.position)}
   setStorefronts(places:Place[],features:MapGeoJSONFeature[]){this.storefronts.receive(places,features,this.position)}
   setTraffic(features:MapGeoJSONFeature[],blocked:(p:Location)=>boolean,detail?:CityDetail,heading=0,segments?:StreetSegment[]){this.traffic.receive(features,this.position,blocked,detail,heading,segments);this.urban.receive(segments??streetSegments(features,this.position,260),this.position,p=>blocked(p)||!!detail?.road(p))}
-  setVehicle(car:VehicleState|undefined,driving:boolean,dt:number,braking:boolean){this.avatar.visible=!driving;this.headlight.intensity=driving&&car?this.night*95:0;if(driving&&car){const h=car.heading*Math.PI/180;this.headlight.position.set(Math.sin(h)*1.9,.7,-Math.cos(h)*1.9);this.headTarget.position.set(Math.sin(h)*21,.05,-Math.cos(h)*21)}this.traffic.setPlayerCar(car?.position);this.vehicle.update(car,this.position,dt,braking);if(!this.driveRenderer?.enabled)this.map?.triggerRepaint()}
+  setVehicle(car:VehicleState|undefined,driving:boolean,dt:number,braking:boolean){this.avatar.visible=!driving;this.headlight.intensity=driving&&car?this.night*95:0;if(driving&&car){const h=car.heading*Math.PI/180;this.headlight.position.set(Math.sin(h)*1.9,this.floor+.7+this.slope*1.9,-Math.cos(h)*1.9);this.headTarget.position.set(Math.sin(h)*21,this.floor+.05+this.slope*21,-Math.cos(h)*21)}this.traffic.setPlayerCar(car?.position);this.vehicle.update(car,this.position,dt,braking);if(car&&driving){this.vehicle.group.position.y+=this.floor;this.vehicle.group.rotation.set(Math.atan(this.slope),-car.heading*Math.PI/180,0,"YXZ")};if(!this.driveRenderer?.enabled)this.map?.triggerRepaint()}
   setEnvironment(env:CityEnvironment){
     this.environment=env
     const d=env.daylight,night=1-d;this.night=night

@@ -1,3 +1,4 @@
+import {deckHeight} from './elevation'
 import {features,parks} from './skating'
 import {laneIndex} from './driving'
 import * as THREE from 'three'
@@ -8,7 +9,7 @@ import type {CityDetail} from './city-detail'
 import {frameWork} from './frame-work'
 import {DistrictLandmarks} from './district-landmarks'
 
-export type WorldData = { buildings:MapGeoJSONFeature[];transport:MapGeoJSONFeature[];water:MapGeoJSONFeature[];parks:MapGeoJSONFeature[];detail?:CityDetail }
+export type WorldData = { buildings:MapGeoJSONFeature[];transport:MapGeoJSONFeature[];segments?:StreetSegment[];water:MapGeoJSONFeature[];parks:MapGeoJSONFeature[];detail?:CityDetail }
 const metres=111195
 export const local=(origin:Location,p:Location)=>new THREE.Vector3((p.lng-origin.lng)*metres*Math.cos(origin.lat*Math.PI/180),0,-(p.lat-origin.lat)*metres)
 const noise=(n:number)=>{const x=Math.sin(n*93.973)*43758.5453;return x-Math.floor(x)}
@@ -145,9 +146,57 @@ function polygonSurface(b:Batch,rings:THREE.Vector2[][],y:number,color:THREE.Col
 function strip(b:Batch,a:THREE.Vector3,c:THREE.Vector3,width:number,y:number,offset=0,repeat=5,color=white){
  const dx=c.x-a.x,dz=c.z-a.z,len=Math.hypot(dx,dz);if(len<.05)return
  const nx=-dz/len,nz=dx/len,h=width/2
- const v=(p:THREE.Vector3,o:number)=>new THREE.Vector3(p.x+nx*(offset+o),y,p.z+nz*(offset+o))
+ const v=(p:THREE.Vector3,o:number)=>new THREE.Vector3(p.x+nx*(offset+o),y+p.y,p.z+nz*(offset+o))
  const vs=[v(a,-h),v(c,-h),v(c,h),v(a,h)]
  for(const i of [0,1,2,0,2,3])vertex(b,vs[i],vs[i].x/repeat,vs[i].z/repeat,color)
+}
+// Subdivide long map edges so a bridge represented by just two endpoints
+// still has a smooth rise. Use the same metre profile as the controller.
+function drawSpan(b:Record<string,Batch>,r:StreetSegment,a:THREE.Vector3,c:THREE.Vector3,origin:Location,inLane:(p:Location)=>boolean){
+ const dir=c.clone().sub(a).normalize(),normal=new THREE.Vector3(-dir.z,0,dir.x)
+ const road=r.kind==='road',half=r.width/2+(road?1.8:0)
+ const steps=Math.max(2,Math.ceil(r.length/3))
+ const point=(t:number)=>a.clone().lerp(c,t).setY(deckHeight(r,t*r.length))
+ const edge=(p:THREE.Vector3,offset:number,h:number)=>p.clone().addScaledVector(normal,offset).setY(p.y+h)
+ for(let i=0;i<steps;i++){
+  const u=point(i/steps),v=point((i+1)/steps)
+  if(r.kind==='rail'){
+   for(const side of [-.66,.66])strip(b.rail,u,v,.115,.01,side)
+   strip(b.wire,u,v,.065,5.4)
+   continue
+  }
+  strip(b.sidewalk,u,v,2*half,-.095)
+  if(road){
+   strip(b.road,u,v,r.width,-.075,0,3)
+   if(r.width>=8&&i%3===1)strip(b.paint,u,v,.115,-.057)
+  }
+  if(road&&Math.min(u.y,v.y)>1.25){
+   // Longitudinal girders follow the slope under the slab.
+   for(const offset of [-half*.72,0,half*.72]){
+    strip(b.rail,u,v,.36,-.83,offset)
+    quad(b.rail,edge(u,offset,-.55),edge(v,offset,-.55),edge(v,offset,-.83),edge(u,offset,-.83))
+   }
+  }
+  // Fascia and soffit, including the underside visible from a path below.
+  strip(b.curb,u,v,2*half,-.57)
+  for(const side of [-1,1]){
+   const offset=side*half
+   const l=edge(u,offset,0),h=edge(v,offset,0)
+   quad(b.curb,l,h,h.clone().setY(h.y-.57),l.clone().setY(l.y-.57))
+   const m=l.clone().lerp(h,.5)
+   if(road&&inLane({lng:origin.lng+m.x/(metres*Math.cos(origin.lat*Math.PI/180)),lat:origin.lat-m.z/metres}))continue
+   strip(b.curb,l,h,.23,.08)
+   for(const y of [.53,1.04])strip(b.rail,l,h,.12,y)
+   const post=l.clone().addScaledVector(dir,.09)
+   quad(b.rail,l,post,post.clone().setY(l.y+1.04),l.clone().setY(l.y+1.04))
+  }
+ }
+ // Join bends across the narrow wedge outside the curve.
+ if(r.kind!=='rail')for(const t of [0,1]){
+  const p=point(t)
+  disc(b.sidewalk,p,half,p.y-.102)
+  if(road)disc(b.road,p,r.width/2,p.y-.082,white,3)
+ }
 }
 function disc(b:Batch,p:THREE.Vector3,r:number,y:number,color=white,repeat=4){
  for(let i=0;i<10;i++){
@@ -331,11 +380,9 @@ export class DriveWorld{
    const y=[-.092,-.035,-.020,-.040,-.026,-.043,-.088][s.kind]
    polygonSurface(batches[key],rings,y,white,s.kind===1?3:4)
   }
-  // Graham Street is underneath a road bridge. Keep that layer separate
-  // so its obstacles never appear on the carriageway in driving mode.
-  const underpass=new THREE.Group()
-  // Compact skate plazas. Keep the obstacles in the terrain batches, without
-  // adding a draw call per ledge. Coordinates match the physics rectangles.
+  // Keep Graham Street at street level beneath the elevated carriageway.
+  const plazas=new THREE.Group()
+  // Batch by material rather than adding a draw call per ledge. Coordinates match the physics rectangles.
   for(const park of parks){
    const centre=local(position,park.location)
    if(centre.length()>radius+30)continue
@@ -359,10 +406,10 @@ export class DriveWorld{
    }
    for(const [key,b] of Object.entries(parts)){
     const m=materialMesh(b,this.materials[key])
-    if(m){m.name=park.id;underpass.add(m)}
+    if(m){m.name=park.id;plazas.add(m)}
    }
   }
-  const roads=streetSegments(data.transport,position,radius+100)
+  const roads=data.segments??streetSegments(data.transport,position,radius+100)
   const inLane=laneIndex(roads)
   const joins=new Set<string>()
   for(const r of roads){
@@ -370,29 +417,7 @@ export class DriveWorld{
    const a=local(position,r.a),c=local(position,r.b)
    if(!segmentNear(a,c,radius))continue
    const len=a.distanceTo(c),dir=c.clone().sub(a).normalize()
-   if(r.bridge&&r.kind!=='rail'){
-    const road=r.kind==='road',half=r.width/2+(road?1.8:0)
-    strip(batches.sidewalk,a,c,half*2,-.026)
-    if(road)strip(batches.road,a,c,r.width,-.019,0,3)
-    for(const pt of [a,c]){
-     disc(batches.sidewalk,pt,half,-.026)
-     if(road)disc(batches.road,pt,r.width/2,-.019,white,3)
-    }
-    // Continuous rim with small uprights. Omit inner fences on divided spans.
-    for(const side of [-1,1]){
-     const n=new THREE.Vector3(-dir.z,0,dir.x).multiplyScalar(side*half)
-     const start=a.clone().add(n),end=c.clone().add(n)
-     const midpoint=start.clone().lerp(end,.5)
-     if(distance(r.a,parks[1].location)<70||road&&inLane({lng:position.lng+midpoint.x/(metres*Math.cos(position.lat*Math.PI/180)),lat:position.lat-midpoint.z/metres}))continue
-     strip(batches.curb,start,end,.23,.08)
-     strip(batches.rail,start,end,.12,1.05)
-     for(let t=0;t<len;t+=3){
-      const base=start.clone().addScaledVector(dir,t),other=base.clone().addScaledVector(dir,.09)
-      quad(batches.rail,base,other,other.clone().setY(1.05),base.clone().setY(1.05))
-     }
-    }
-    if(!road)continue
-   }
+   if(r.bridge){drawSpan(batches,r,a,c,position,inLane);continue}
    if(r.kind==='path'){if(!data.detail?.sidewalk({lng:(r.a.lng+r.b.lng)/2,lat:(r.a.lat+r.b.lat)/2}))strip(batches.path,a,c,r.width+1.4,-.154,0,4);continue}
    if(r.kind==='rail'){
     for(const side of [-.66,.66])strip(batches.rail,a,c,.115,-.008,side,5)
@@ -400,7 +425,7 @@ export class DriveWorld{
     continue
    }
    const surveyed=!!data.detail?.road({lng:(r.a.lng+r.b.lng)/2,lat:(r.a.lat+r.b.lat)/2})
-   if(!r.bridge&&!surveyed){strip(batches.sidewalk,a,c,r.width+4.6,-.15,0,4)
+   if(!surveyed){strip(batches.sidewalk,a,c,r.width+4.6,-.15,0,4)
    strip(batches.road,a,c,r.width,-.095,0,3)
    for(const pt of [a,c]){
     const id=pt.x.toFixed(0)+','+pt.z.toFixed(0)+','+r.width
@@ -419,17 +444,16 @@ export class DriveWorld{
    }}
   }
   // Build new static buffers first; swap atomically to avoid blank frames.
-  const next=new THREE.Group();next.add(underpass)
+  const next=new THREE.Group();next.add(plazas)
   let committed=false
   try{
    for(const [key,b] of Object.entries(batches)){yield;const mesh=materialMesh(b,this.materials[key]);if(mesh){if(key==='shadow')mesh.renderOrder=2;next.add(mesh)}}
-   if(next.children.length===1&&!underpass.children.length)return
+   if(next.children.length===1&&!plazas.children.length)return
   this.group.remove(this.terrain);this.terrain.traverse(o=>{if(o instanceof THREE.Mesh)o.geometry.dispose()});this.terrain=next;this.group.add(next)
   this.anchor={...position};this.lastBuild=performance.now();this.requested=undefined;committed=true
   }finally{if(!committed)next.traverse(o=>{if(o instanceof THREE.Mesh)o.geometry.dispose()})}
  }
- update(position:Location,driving=false){
-  for(const part of this.terrain.children[0]?.children??[])if(part.name==="skate:graham")part.visible=!driving
+ update(position:Location){
   this.landmarks.update(position)
   const water=(this.materials.water as THREE.MeshStandardMaterial).map;if(water){const t=performance.now()*.000006;water.offset.set(t%1,(t*.67)%1)}
   if(this.anchor){const v=local(position,this.anchor);this.terrain.position.set(v.x,0,v.z);this.ground.position.set(v.x,-.21,v.z)}

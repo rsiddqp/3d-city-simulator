@@ -23,6 +23,9 @@ export class DriveRenderer {
  private dropCount=260
  private quality:0|1|2=0
  private skyDome:THREE.Mesh
+ elevation=0
+ grade=0
+ ceiling=Infinity
  private lastWidth=0
  private lastHeight=0
  private ratio=0
@@ -146,7 +149,7 @@ void main(){
  }
  render(p:Location,heading:number,speed:number,wide:boolean,dt:number,blocked:(p:Location)=>boolean,rawDt=dt,driving=true){
   if(!this.active)return
-  this.resize();this.world.update(p,driving);this.updateRain(dt)
+  this.resize();this.world.update(p);this.updateRain(dt)
   const wantedFov=driving?(this.camera.aspect<.75?65:57):(this.camera.aspect<.75?72:66);const nextFov=this.camera.fov+(wantedFov-this.camera.fov)*(1-Math.exp(-6*Math.max(.016,dt)));if(Math.abs(nextFov-this.camera.fov)>.03){this.camera.fov=nextFov;this.camera.updateProjectionMatrix()}
   if(rawDt>0&&rawDt<.5){
    const ms=rawDt*1000;this.smoothFrame=this.smoothFrame*.95+ms*.05
@@ -164,8 +167,8 @@ void main(){
   let safe=s.distance
   for(let d=2;d<=s.distance;d+=.8){if(blocked(move(p,s.heading+180,d))){safe=Math.max(2,d-.8);break}}
   if(safe<s.distance)this.state.distance=safe
-  this.camPoint.set(-fx*safe,s.height,-fz*safe)
-  this.look.set(fx*s.lookAhead,(driving?.85:1.85)+s.height*.025,fz*s.lookAhead)
+  this.camPoint.set(-fx*safe,Math.min(this.ceiling-1.15,this.elevation+s.height-this.grade*safe*.6),-fz*safe)
+  this.look.set(fx*s.lookAhead,this.elevation+this.grade*s.lookAhead*.6+(driving?.85:1.85)+s.height*.025,fz*s.lookAhead)
   this.camera.position.copy(this.camPoint);this.camera.lookAt(this.look);this.camera.updateMatrixWorld()
   this.renderer.render(this.scene,this.camera)
   if(performance.now()-this.lastMetrics>1000){this.lastMetrics=performance.now();this.container.dataset.resolutionScale=this.ratio.toFixed(2);this.container.dataset.frameTime=this.smoothFrame.toFixed(1);const sorted=[...this.frameSamples].sort((a,b)=>a-b);this.container.dataset.frameP95=(sorted[Math.floor((sorted.length-1)*.95)]||0).toFixed(1);this.container.dataset.drawCalls=String(this.renderer.info.render.calls);this.container.dataset.triangles=String(this.renderer.info.render.triangles)}

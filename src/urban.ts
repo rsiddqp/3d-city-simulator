@@ -53,7 +53,7 @@ export class UrbanDetail {
   this.anchor={...p};this.last=performance.now()
   const items:Prop[]=[]
   const add=(name:string,point:Location,y:number,heading:number,sx=1,sy=1,sz=1)=>items.push({name,p:point,y,angle:-heading*Math.PI/180,sx,sy,sz})
-  const local=roads.filter(r=>r.kind==='road'&&r.width>=5&&distance(p,routePoint(r,r.length/2,0))<240+r.length/2)
+  const local=roads.filter(r=>r.kind==='road'&&!r.bridge&&r.width>=5&&distance(p,routePoint(r,r.length/2,0))<240+r.length/2)
   const lamps:Location[]=[],crossings:Location[]=[]
   // Broad-phase local road lookup for kerbs, junction markings and lamp siting.
   const grid=new Map<string,StreetSegment[]>(),cell=(x:number)=>Math.floor(x/35)

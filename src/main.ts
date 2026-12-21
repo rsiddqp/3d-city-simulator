@@ -1,3 +1,4 @@
+import {ground,sampleSurface,overhead} from './elevation'
 import {bindSteering} from './touch'
 import maplibregl, { type MapGeoJSONFeature } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
@@ -25,6 +26,7 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 let map: maplibregl.Map
 let avatar: AvatarLayer
 let position: Location = {...START}, cameraHeading = START_HEADING, playerHeading = START_HEADING, walked = 0
+let surface=ground
 let decks:StreetSegment[]=[]
 let roads:StreetSegment[]=[],car:VehicleState|undefined,driving=false,driven=0,lastImpact=0
 let skating=false,skated=0,skate:SkateState|undefined,pendingSkate=false
@@ -203,6 +205,19 @@ const follow = () => {
   )
   map.jumpTo(camera)
 }
+function streetFloor(p:Location,heading:number,carMode:boolean){
+ return sampleSurface(decks,p,surface.height,carMode,heading)
+}
+function footBlocked(p:Location){
+ const floor=streetFloor(p,playerHeading,false)
+ if(!floor)return true
+ if(!floor.deck&&insideArea(p,waterAreas)&&!insideArea(p,pierAreas))return true
+ return blockAt(p)
+}
+function applyFloor(){
+ surface=streetFloor(position,playerHeading,driving)??surface
+ avatar.setFloor(surface.height,surface.grade,overhead(decks,position,surface.height),skate?.height??0)
+}
 function driveBlocked(p:Location){
   return blockAt(p,true)
 }
@@ -256,11 +271,12 @@ function* refreshGeography(anchor:Location):Generator<void,void,void>{
   const water=map.querySourceFeatures('openmaptiles',{sourceLayer:'water'}),nextWater=areaIndex(water),nextPiers=areaIndex(transport.filter(f=>f.properties?.class==='pier'))
   yield
   const parks=[...map.querySourceFeatures('openmaptiles',{sourceLayer:'park'}),...map.querySourceFeatures('openmaptiles',{sourceLayer:'landcover'}).filter(f=>['grass','wood'].includes(String(f.properties?.class)))]
-  const nextRoads=streetSegments(transport,anchor,560)
+  const nextRoads=streetSegments(transport,anchor,700)
   yield
   if(distance(anchor,position)>240){driveDataDirty=true;driveGeoAt=undefined;return}
   buildings=next;footprintCells=cells;roads=nextRoads;decks=roads.filter(s=>s.bridge);waterAreas=nextWater;pierAreas=nextPiers
-  worldData={buildings,transport,detail:cityDetail,water,parks}
+  worldData={buildings,transport,segments:nextRoads,detail:cityDetail,water,parks}
+  if((surface.height>0&&!streetFloor(position,playerHeading,driving))||(!surface.deck&&insideArea(position,waterAreas)&&!insideArea(position,pierAreas)))surface=sampleSurface(decks,position,0,driving,playerHeading,true)??ground
   avatar.refreshDriving(worldData)
   if(!avatar.nativeDriving&&!rendererFailed)startDriveView()
   yield
@@ -592,7 +608,7 @@ function stopDriveView(){
   avatar.stopDriving();dataOnlyMap(false);$('app').classList.remove('native-driving');dataCenter=undefined
 }
 function syncTransport(){
-  walkSpeed=0;avatar.setSkateboard(skating)
+  walkSpeed=0;avatar.setSkateboard(skating);applyFloor()
   avatar.update(position,playerHeading,false,false,0,cameraHeading);avatar.setVehicle(car,driving,0,false)
   startDriveView();updateVehicleHud();follow();updateHud();lastCandidateUpdate=0
 }
@@ -603,7 +619,7 @@ function mountSkateboard(){
 }
 function switchFromCar(){
   if(!car)return
-  const out=exitPosition(car,blockAt,roads)
+  const out=exitPosition(car,footBlocked,roads)
   if(!out){pendingSkate=false;notice('No clear space to exit here. Move to a wider street.');return}
   position=out;playerHeading=car.heading;cameraHeading=car.heading
   car=undefined // summoned vehicle is returned when changing transport
@@ -622,6 +638,7 @@ function toggleCar(){
   if(!summoned){mountSkateboard();notice('No suitable road nearby · skateboard equipped instead');return}
   car=summoned;driving=true;skating=false;skate=undefined;pendingSkate=false;wideView=false
   $('camera-btn').innerHTML='◉ <span>Close</span>'
+  surface=sampleSurface(decks,car.position,0,true,car.heading,true)??ground
   position={...car.position};cameraHeading=car.heading;playerHeading=car.heading;releaseInputs()
   notice(matchMedia('(pointer: coarse)').matches?'Slide to steer · Hold GO to drive':'Car summoned · WASD to drive, Space to brake · G for skateboard')
   syncTransport()
@@ -641,7 +658,11 @@ function frame(now: number) {
       while(remaining>0){
         const step=Math.min(remaining,.025);remaining-=step
         const previous=next.position,velocity=next.speed
-        next=stepDrive(next,{throttle:f,steering:steering.value()||r,brake:braking},step,(p,h)=>canDriveAt(p,h,roads,driveBlocked))
+        next=stepDrive(next,{throttle:f,steering:steering.value()||r,brake:braking},step,(p,h)=>{
+          const floor=streetFloor(p,h,true)
+          if(!floor||!floor.deck&&insideArea(p,waterAreas))return false
+          return canDriveAt(p,h,roads,q=>driveBlocked(q)||floor.height>.35&&!sampleSurface(decks,q,floor.height,true,h,false,.6,.35))
+        })
         if(!isRoad(next.position,roads))next.speed*=Math.exp(-step*1.5)
         const hit=Math.abs(velocity)>.2?avatar.trafficImpact(previous,next.position,next.heading,velocity):undefined
         if(hit&&Math.abs(velocity)>.2){
@@ -651,6 +672,7 @@ function frame(now: number) {
           if(now-lastImpact>1200){lastImpact=now;notice(hit.kind==='pedestrian'?'Pedestrian collision · slow down':hit.kind==='tram'?'Tram collision · give way':'Vehicle collision · damage sustained')}
           break
         }
+        surface=streetFloor(next.position,next.heading,true)??surface
         if(next.hit){next.damage=Math.min(1,(next.damage||0)+Math.abs(velocity)*.007);next.speed=-velocity*.16
           if(now-lastImpact>1300){lastImpact=now;notice('Impact · reverse to clear the obstacle')}break}
       }
@@ -660,6 +682,7 @@ function frame(now: number) {
       const error=(car.heading-cameraHeading+540)%360-180
       cameraHeading=(cameraHeading+error*Math.min(1,dt*7)+360)%360
       moved=distance(prior,position)>.0001
+      applyFloor()
       avatar.update(position,playerHeading,false,false,dt,cameraHeading);avatar.setVehicle(car,true,dt,braking)
       if(moved||Math.abs(error)>.05)follow()
       if(avatar.nativeDriving)avatar.drawDriving(car.heading,car.speed,wideView,dt,blockAt,rawDt,true)
@@ -670,8 +693,7 @@ function frame(now: number) {
     if(skating&&skate){
       const prior=position,desired=f||r?direction(f,r,cameraHeading):undefined
       let remaining=dt
-      while(remaining>0){const step=Math.min(remaining,.025);remaining-=step;skate=stepSkate(skate,desired,pressed.has(' '),running,step,blockAt,jumpQueued);jumpQueued=false}
-      avatar.setLift(skate.height??0)
+      while(remaining>0){const step=Math.min(remaining,.025);remaining-=step;skate=stepSkate(skate,desired,pressed.has(' '),running,step,footBlocked,jumpQueued);jumpQueued=false;surface=streetFloor(skate.position,skate.heading,false)??surface}
       position=skate.position;playerHeading=skate.heading;moved=distance(prior,position)>.001;skated+=distance(prior,position)
     }else {
       const targetSpeed=(f||r)?(running?5.8:2.35):0
@@ -680,15 +702,16 @@ function frame(now: number) {
       playerHeading=(playerHeading+((walkDirection-playerHeading+540)%360-180)*(1-Math.exp(-dt*15))+360)%360
       const step=walkSpeed*dt
       const next=move(position,playerHeading,step)
-      if(step>.0001&&(!blockAt(next)|| (inBounds(next)&&blockAt(position)))) {
+      if(step>.0001&&(!footBlocked(next)|| (inBounds(next)&&blockAt(position)&&surface.height===0))) {
         walked+=distance(position,next);position=next;moved=true
       } else if(step>.0001) {
         // Slide along the usable axis when a diagonal path intersects a footprint.
         const x={lng:next.lng,lat:position.lat},y={lng:position.lng,lat:next.lat}
-        const allowed=!blockAt(x)?x:!blockAt(y)?y:null
+        const allowed=!footBlocked(x)?x:!footBlocked(y)?y:null
         if(allowed && distance(position,allowed)>0.0001){walked+=distance(position,allowed);position=allowed;moved=true}
       }
     }
+    applyFloor()
     avatar.update(position,playerHeading,moved,running,dt,cameraHeading);avatar.setVehicle(car,false,dt,false)
     if(turn||moved)follow()
     if(avatar.nativeDriving)avatar.drawDriving(cameraHeading,0,wideView,dt,blockAt,rawDt,false)
@@ -715,7 +738,7 @@ function setOverview(value: boolean) {
   }
 }
 function reset() {
-  frameWork.cancel('geography');frameWork.cancel('terrain');stopDriveView();walkSpeed=0;walkDirection=START_HEADING;position={...START};walked=0;driven=0;skated=0;driving=false;skating=false;skate=undefined;pendingSkate=false;car=undefined;cameraHeading=START_HEADING;playerHeading=START_HEADING;trail=[{...START}];target=undefined;releaseInputs()
+  frameWork.cancel('geography');frameWork.cancel('terrain');stopDriveView();walkSpeed=0;walkDirection=START_HEADING;surface=ground;decks=[];position={...START};walked=0;driven=0;skated=0;driving=false;skating=false;skate=undefined;pendingSkate=false;car=undefined;cameraHeading=START_HEADING;playerHeading=START_HEADING;trail=[{...START}];target=undefined;releaseInputs()
   if(overview)setOverview(false)
   if(ready){relocating=true;driveDataDirty=true;driveGeoAt=undefined;lastGeoQuery=0;worldData={buildings:[],transport:[],water:[],parks:[]};map.jumpTo({center:point(),zoom:16.35,pitch:0,bearing:0});avatar.setSkateboard(false);avatar.update(position,START_HEADING,false,false,0);avatar.setVehicle(undefined,false,0,false);follow();loadBuildings()}
   wikiAt=undefined;lastWiki=0;footAt=undefined;updateHud();void refreshWiki(true);void refreshFootfall(true);updateActivityDensity()
@@ -855,7 +878,7 @@ async function initialize() {
     if(hit){const place=allPlaces.find(p=>p.id===hit.properties?.id);if(place){showPlace(place);return}}
     const candidate={lng:event.lngLat.lng,lat:event.lngLat.lat}
     if(blockAt(candidate)){notice('Choose a street or open space');return}
-    activeWiki?.abort();frameWork.cancel('geography');frameWork.cancel('terrain');relocating=true;worldData={buildings:[],transport:[],water:[],parks:[]};driveGeoAt=undefined;lastGeoQuery=0;driveDataDirty=true;walkSpeed=0;driving=false;skating=false;skate=undefined;pendingSkate=false;car=undefined;avatar.setSkateboard(false);stopDriveView();position=candidate;selectedPlace=undefined;footAt=undefined;trail=[{...position}];wikiAt=undefined;lastWiki=0
+    activeWiki?.abort();frameWork.cancel('geography');frameWork.cancel('terrain');relocating=true;worldData={buildings:[],transport:[],water:[],parks:[]};driveGeoAt=undefined;lastGeoQuery=0;driveDataDirty=true;walkSpeed=0;driving=false;skating=false;skate=undefined;pendingSkate=false;car=undefined;avatar.setSkateboard(false);stopDriveView();surface=ground;decks=[];position=candidate;selectedPlace=undefined;footAt=undefined;trail=[{...position}];wikiAt=undefined;lastWiki=0
     map.jumpTo({center:point(),zoom:16.35,pitch:0,bearing:0});setOverview(false);avatar.update(position,playerHeading,false,false,0);avatar.setVehicle(car,false,0,false);follow();updateHud();void refreshWiki(true)
   })
 }

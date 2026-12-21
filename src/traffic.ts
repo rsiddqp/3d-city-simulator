@@ -1,4 +1,4 @@
-import {parks} from './skating.ts'
+import {gradeBridges,heightOn,type Profile} from './elevation.ts'
 import * as THREE from 'three'
 import type { MapGeoJSONFeature } from 'maplibre-gl'
 import { distance, move, type Location } from './geo.ts'
@@ -7,7 +7,7 @@ import { TrafficSimulation,type ActivitySample } from './traffic-sim.ts'
 import type {CityDetail} from './city-detail'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 export type ActorKind='pedestrian'|'car'|'tram'
-export type StreetSegment={a:Location;b:Location;length:number;heading:number;kind:'road'|'path'|'rail';width:number;key:string;oneway?:boolean;bridge?:boolean}
+export type StreetSegment={a:Location;b:Location;length:number;heading:number;kind:'road'|'path'|'rail';width:number;key:string;oneway?:boolean;bridge?:boolean;layer?:number;profile?:Profile}
 export type ActorRoute={segment:StreetSegment;kind:ActorKind;along:number;direction:1|-1;offset:number;speed:number;phase:number;style:number}
 const roadWidths:Record<string,number>={motorway:16,trunk:16,primary:13,secondary:13,tertiary:10,minor:8,street:8,street_limited:8,service:4,track:3}
 const random=(seed:number)=>{const n=Math.sin(seed*91.775+0.37)*43758.5453;return n-Math.floor(n)}
@@ -25,11 +25,12 @@ export function streetSegments(features:MapGeoJSONFeature[],p:Location,radius=17
    if(length<.1||!Number.isFinite(length))continue
    const middle={lng:(a.lng+b.lng)/2,lat:(a.lat+b.lat)/2}
    if(distance(p,middle)>radius+length/2)continue
-   const key=[a.lng.toFixed(5)+','+a.lat.toFixed(5),b.lng.toFixed(5)+','+b.lat.toFixed(5)].sort().join(':')+kind
+   const key=[a.lng.toFixed(5)+','+a.lat.toFixed(5),b.lng.toFixed(5)+','+b.lat.toFixed(5)].sort().join(':')+kind+(f.properties?.brunnel==='bridge'?'@'+(f.properties.layer||1):'')
    if(seen.has(key))continue;seen.add(key)
-   result.push({a,b,length,heading:bearing(a,b),kind,bridge:f.properties?.brunnel==='bridge',width:roadWidths[cls]||(cls==='pedestrian'?4:2),key,oneway:backwards||f.properties?.oneway===true||f.properties?.oneway===1||f.properties?.oneway==='1'||f.properties?.oneway==='yes'})
+   result.push({a,b,length,heading:bearing(a,b),kind,layer:Number(f.properties?.layer)||1,bridge:f.properties?.brunnel==='bridge',width:roadWidths[cls]||(cls==='pedestrian'?4:2),key,oneway:backwards||f.properties?.oneway===true||f.properties?.oneway===1||f.properties?.oneway==='1'||f.properties?.oneway==='yes'})
   }
  }
+ gradeBridges(result)
  return result.map(s=>({s,d:distance(p,{lng:(s.a.lng+s.b.lng)/2,lat:(s.a.lat+s.b.lat)/2})})).sort((a,b)=>a.d-b.d).map(v=>v.s)
 }
 export function routePoint(s:StreetSegment,along:number,offset:number):Location{
@@ -166,6 +167,7 @@ export class CityTraffic {
   this.sim.setWeather(rain)
  }
  setCarDensity(value:number,_p:Location){this.sim.setDensity('car',Math.min(this.mobile?25:42,Math.max(8,value+7)))}
+ setPlayerHeight(h:number){this.sim.playerHeight=h}
  setPlayerCar(p:Location|undefined){this.playerCar=p}
  occupiedForSummon(p:Location){return this.sim.actors.some(a=>distance(a.position,p)<(a.kind==='tram'?12:a.kind==='car'?5:2.5))}
  impact(previous:Location,next:Location,heading:number,speed:number){return this.sim.impact(previous,next,heading,speed)}
@@ -185,13 +187,16 @@ export class CityTraffic {
   }
   for(const a of this.sim.actors){
    const pt=a.position
-   if(!this.playerCar&&a.kind==='car'&&a.leg.edge.segment.bridge&&distance(pt,parks[1].location)<25)continue
    const metres=distance(p,pt);if(metres>(a.kind==='pedestrian'?220:400))continue
    const x=(pt.lng-p.lng)*111195*Math.cos(p.lat*Math.PI/180),z=-(pt.lat-p.lat)*111195
    const ang=-a.heading*Math.PI/180
+   const lift=this.sim.height(a),segment=a.leg.edge.segment
+   const pitch=a.kind!=='pedestrian'&&segment.bridge&&!a.leg.next
+    ?Math.atan((heightOn(segment,move(pt,a.heading,1))-heightOn(segment,move(pt,a.heading,-1)))/2):0
+   const sin=Math.sin(pitch),cos=Math.cos(pitch)
    const local=(dx:number,dz:number)=>({x:x+dx*Math.cos(ang)+dz*Math.sin(ang),z:z-dx*Math.sin(ang)+dz*Math.cos(ang)})
-   const add=(n:string,dx:number,y:number,dz:number,rx=0,rz=0,c?:number)=>{const v=local(dx,dz);place(n,v.x,y,v.z,ang,rx,rz,c)}
-   place('shadow',x,.028,z,ang,-Math.PI/2,0,undefined,a.kind==='pedestrian'?.95:a.kind==='tram'?3.6:2.7,a.kind==='pedestrian'?1:a.kind==='tram'?13.2:5.5)
+   const add=(n:string,dx:number,y:number,dz:number,rx=0,rz=0,c?:number)=>{const v=local(dx,dz*cos+y*sin);place(n,v.x,y*cos-dz*sin+lift,v.z,ang,rx+pitch,rz,c)}
+   place('shadow',x,.028+lift,z,ang,pitch-Math.PI/2,0,undefined,a.kind==='pedestrian'?.95:a.kind==='tram'?3.6:2.7,a.kind==='pedestrian'?1:a.kind==='tram'?13.2:5.5)
    if(a.kind==='pedestrian'){
     const stumble=a.impact>0?Math.sin(Math.min(1,a.impact/3.5)*Math.PI)*.46:0
     const stride=Math.sin(a.phase)*Math.min(.46,a.speed*.35)
