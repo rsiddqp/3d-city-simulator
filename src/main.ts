@@ -1,3 +1,4 @@
+import {mountBike,ride,bindDial,type Bike} from './bike'
 import {localTip} from './conversation'
 import {ground,sampleSurface,overhead} from './elevation'
 import {bindSteering} from './touch'
@@ -156,10 +157,12 @@ let footprintCells=new Map<string,Footprint[]>()
 const cell=(n:number)=>Math.floor(n*1000)
 let walkSpeed=0,walkDirection=START_HEADING
 let lastFrame = performance.now(), toastTimer: number | undefined
+let bike:Bike|undefined
+const dial=bindDial($('bike-dial'))
 const steering=bindSteering($('steer'))
 let jumpQueued=false
 const pressed = new Set<string>()
-function releaseInputs(){pressed.clear();steering.reset();jumpQueued=false;document.querySelectorAll('.touch-controls .active').forEach(b=>b.classList.remove('active'))}
+function releaseInputs(){pressed.clear();dial.reset();steering.reset();jumpQueued=false;document.querySelectorAll('.touch-controls .active').forEach(b=>b.classList.remove('active'))}
 const seen = new Set<string>()
 try { for(const name of JSON.parse(localStorage.getItem('unwalked-seen')||'[]')) if(typeof name === 'string') seen.add(name) } catch {}
 const keyAlias: Record<string,string> = {arrowup:'w',arrowdown:'s',arrowleft:'a',arrowright:'d'}
@@ -541,12 +544,12 @@ async function refreshWiki(force=false) {
 }
 function updateHud() {
   $('coordinates').textContent=Math.abs(position.lat).toFixed(5)+'° S · '+position.lng.toFixed(5)+'° E'
-  $('distance').textContent=formatDistance(driving?driven:skating?skated:walked);$('distance-label').textContent=driving?'driven':skating?'skated':'walked'
+  $('distance').textContent=formatDistance(bike?bike.travel:driving?driven:skating?skated:walked);$('distance-label').textContent=bike?'cycled':driving?'driven':skating?'skated':'walked'
   $('heading').textContent=cardinal(cameraHeading)+' · '+Math.round(cameraHeading%360)+'°'
   $('compass-arrow').style.transform='rotate('+(-cameraHeading)+'deg)'
   renderWiki();if(!guideCollapsed&&activeTab==='places')renderPlaces();
   const clock=performance.now();if(clock-lastLiveHud>1600){lastLiveHud=clock;if(!guideCollapsed&&activeTab==='activity')renderActivity();else updateLiveStatus()}
-  $('city-speed').textContent=driving?'Driving':skating?'Skateboard · '+Math.round((skate?.speed||0)*3.6)+' km/h':pressed.has('shift')?'Running':'On foot';updateVehicleHud()
+  $('city-speed').textContent=bike?'E-bike · '+Math.round(bike.speed*3.6)+' km/h':driving?'Driving':skating?'Skateboard · '+Math.round((skate?.speed||0)*3.6)+' km/h':pressed.has('shift')?'Running':'On foot';updateVehicleHud()
   if(clock-lastMiniHud>850||!lastMiniHud){lastMiniHud=clock
   const street=navigation?.street(position)
   $('street-context').textContent=street?'Nearest street: '+street:'Walk toward a named street'
@@ -569,12 +572,19 @@ function updateHud() {
 }
 let vehicleUiState=''
 function updateVehicleHud(){
-  const state=[driving,skating,overview,ready].join('|')
+  const state=[!!bike,driving,skating,overview,ready].join('|')
   if(state!==vehicleUiState){vehicleUiState=state;
-  $('app').classList.toggle('driving',driving);$('app').classList.toggle('skating',skating);$('app').dataset.transport=driving?'car':skating?'skateboard':'walk'
+  $('app').classList.toggle('driving',driving);$('app').classList.toggle('skating',skating);$('app').dataset.transport=bike?'bike':driving?'car':skating?'skateboard':'walk'
   $('app').classList.toggle('aerial',overview)
   $('drive-panel').hidden=!driving||overview
-  $('car-btn').hidden=overview||!ready
+  $('app').classList.toggle('cycling',!!bike&&!overview)
+  $('bike-btn').hidden=overview||!ready||driving
+  $('bike-btn').setAttribute('aria-pressed',String(!!bike))
+  $('bike-btn').setAttribute('aria-label',bike?'Dismount e-bike':'Ride e-bike')
+  $('bike-btn').querySelector('span')!.textContent=bike?'Dismount · B':'E-bike · B'
+  $('bike-dial').hidden=!bike||overview
+  $('camera-btn').hidden=!!bike||overview
+  $('car-btn').hidden=overview||!ready||!!bike
   $('car-btn').innerHTML=driving?'▱ <span>Skateboard · G</span>':skating?'↟ <span>Walk · G</span>':'▰ <span>Summon car · G</span>'
   $('car-btn').setAttribute('aria-label',driving?'Switch to skateboard':skating?'Switch to walking':'Summon and enter car')
   $('walk-controls').hidden=driving;$('drive-controls').hidden=!driving
@@ -612,7 +622,7 @@ function startDriveView(){
   $('app').classList.toggle('native-driving',native)
   $('drive-quality').hidden=!native
   if(!native&&worldData.buildings.length){rendererFailed=true;follow()}
-  if(native){dataOnlyMap(true);dataCenter=undefined;driveDataDirty=true;follow();avatar.drawDriving(cameraHeading,car?.speed||0,wideView,0,blockAt,0,driving)}
+  if(native){avatar.setBike(bike);dataOnlyMap(true);dataCenter=undefined;driveDataDirty=true;follow();avatar.drawDriving(cameraHeading,car?.speed||0,wideView,0,blockAt,0,driving)}
 }
 function stopDriveView(){
   if(!avatar)return
@@ -621,7 +631,28 @@ function stopDriveView(){
 function syncTransport(){
   walkSpeed=0;avatar.setSkateboard(skating);applyFloor()
   avatar.update(position,playerHeading,false,false,0,cameraHeading);avatar.setVehicle(car,driving,0,false)
-  startDriveView();updateVehicleHud();follow();updateHud();lastCandidateUpdate=0
+  avatar.setBike(bike);startDriveView();updateVehicleHud();follow();updateHud();lastCandidateUpdate=0
+}
+function stopBike(){
+ if(bike)Object.assign(bike,{speed:0,steer:0,lean:0,brake:0})
+}
+function clearBike(){
+ bike=undefined;avatar?.setBike()
+}
+function toggleBike(){
+ if(!ready||overview||driving)return
+ if(!avatar.nativeDriving){notice('E-bike needs the 3D view. Wait for the city to load.');return}
+ releaseInputs();dismissChat()
+ if(bike){
+  clearBike();walkDirection=playerHeading
+ }else{
+  skating=false;skate=undefined
+  bike=mountBike(position,cameraHeading)
+  playerHeading=cameraHeading
+  guideCollapsed=true;setTab(activeTab,false)
+  notice(matchMedia('(pointer: coarse)').matches?'Hold to go · Slide to turn · Pull down to brake':'W accelerate · A/D steer · S brake · B dismount')
+ }
+ syncTransport()
 }
 function mountSkateboard(){
   driving=false;skating=true;pendingSkate=false;skate={position:{...position},heading:playerHeading,speed:0};releaseInputs()
@@ -662,7 +693,22 @@ function frame(now: number) {
     const r=(pressed.has('d')?1:0)-(pressed.has('a')?1:0)
     const running=pressed.has('shift')
     let moved=false
-    if(driving&&car){
+    if(bike){
+      const pad=dial.read()
+      const input={power:pressed.has('w')?1:pad.power,steer:r||pad.steer,brake:pressed.has('s')||pressed.has(' ')?1:pad.brake}
+      let remaining=dt
+      while(remaining>0){
+        const step=Math.min(remaining,1/60);remaining-=step
+        ride(bike,input,step,surface.grade,footBlocked)
+        position=bike.position;playerHeading=bike.heading
+        surface=streetFloor(position,playerHeading,false)??surface
+      }
+      cameraHeading=playerHeading
+      applyFloor();follow()
+      avatar.update(position,playerHeading,false,false,dt,cameraHeading)
+      avatar.setBike(bike)
+      avatar.drawDriving(cameraHeading,bike.speed,false,dt,blockAt,rawDt,false)
+    }else if(driving&&car){
       const prior=car.position
       const braking=pressed.has(' ')||running||pendingSkate
       let next={...car,hit:false},remaining=dt
@@ -732,9 +778,9 @@ function frame(now: number) {
 }
 function setOverview(value: boolean) {
   if(!ready)return
-  overview=value;if(value){frameWork.cancel('geography');frameWork.cancel('terrain')}if(value&&avatar.nativeDriving)stopDriveView();if(car)car.speed=0;if(skate)skate.speed=0;pendingSkate=false;updateVehicleHud();$('pins-btn').hidden=value;$('world-signs').hidden=value||!$<HTMLInputElement>('show-pointers').checked;$('interact-place').hidden=true;releaseInputs();$('map-tip').hidden=!value;$('minimap-btn').hidden=value
+  overview=value;if(value){frameWork.cancel('geography');frameWork.cancel('terrain')}if(value&&avatar.nativeDriving)stopDriveView();if(car)car.speed=0;if(skate)skate.speed=0;stopBike();pendingSkate=false;updateVehicleHud();$('pins-btn').hidden=value;$('world-signs').hidden=value||!$<HTMLInputElement>('show-pointers').checked;$('interact-place').hidden=true;releaseInputs();$('map-tip').hidden=!value;$('minimap-btn').hidden=value
   setStreetDetail(map,!value);avatar.setWorldDetail(!value);map.setLayoutProperty('city-places','visibility',value?'visible':'none');updatePlaceMap()
-  $('camera-btn').hidden=value
+  $('camera-btn').hidden=value||!!bike
   $('toggle-view').innerHTML=value?'↙ <span>Walk</span>':'⌗ <span>Map</span>'
   $('toggle-view').setAttribute('aria-label',value?'Return to third-person view':'Switch to aerial view')
   if(value){
@@ -745,6 +791,7 @@ function setOverview(value: boolean) {
   }
 }
 function reset() {
+  clearBike()
   frameWork.cancel('geography');frameWork.cancel('terrain');stopDriveView();walkSpeed=0;walkDirection=START_HEADING;surface=ground;decks=[];position={...START};walked=0;driven=0;skated=0;driving=false;skating=false;skate=undefined;pendingSkate=false;car=undefined;cameraHeading=START_HEADING;playerHeading=START_HEADING;trail=[{...START}];target=undefined;releaseInputs()
   if(overview)setOverview(false)
   if(ready){relocating=true;driveDataDirty=true;driveGeoAt=undefined;lastGeoQuery=0;worldData={buildings:[],transport:[],water:[],parks:[]};map.jumpTo({center:point(),zoom:roadZoom(),pitch:0,bearing:0});avatar.setSkateboard(false);avatar.update(position,START_HEADING,false,false,0);avatar.setVehicle(undefined,false,0,false);follow();loadBuildings()}
@@ -759,12 +806,12 @@ function dismissChat(){
  $('local-chat').hidden=true
 }
 function updateTalk(){
- const active=ready&&!overview&&!driving&&guideCollapsed
+ const active=ready&&!overview&&!driving&&!bike&&guideCollapsed
  $('talk').hidden=!active||avatar.pedestrianNear()===undefined
  if(chatRequest&&(!active||chatOrigin&&distance(position,chatOrigin)>9))dismissChat()
 }
 async function talk(){
- if(!ready||overview||driving)return
+ if(!ready||overview||driving||bike)return
  if(avatar.pedestrianNear(true)===undefined){notice('Move within 6 m of a pedestrian to talk');return}
  if(!guideCollapsed){guideCollapsed=true;setTab(activeTab,false)}
  dismissChat()
@@ -786,19 +833,22 @@ async function talk(){
 }
 function switchCamera(){wideView=!wideView;$('camera-btn').innerHTML=wideView?'◉ <span>Wide</span>':'◉ <span>Close</span>';notice(wideView?'Wide camera':'Close camera');follow()}
 function installControls() {
-  window.addEventListener('drive-renderer-lost',()=>{rendererFailed=true;stopDriveView();$('drive-quality').hidden=true;follow();notice('Graphics reset · switched to map renderer')})
+  window.addEventListener('drive-renderer-lost',()=>{clearBike();rendererFailed=true;stopDriveView();$('drive-quality').hidden=true;follow();notice('Graphics reset · switched to map renderer')})
   $('drive-quality').addEventListener('click',()=>{const mode=avatar?.cycleDriveQuality();if(mode)$('drive-quality').textContent='Quality: '+mode})
 
   const repair=()=>{if(driving&&car&&Math.abs(car.speed)<.35){car.damage=0;updateVehicleHud();notice('Vehicle repaired')}}
   $('repair-car').addEventListener('click',repair)
+  $('bike-btn').onclick=toggleBike
   $('talk').onclick=talk
   $('chat-close').onclick=dismissChat
   window.addEventListener('keydown',e=>{
-    if(e.target instanceof HTMLElement && (e.target.closest('input,select,textarea')||e.target.isContentEditable||(e.target.closest('button,a,dialog')&&[' ','Enter'].includes(e.key)&&!(driving&&e.key===' '))))return
+    if(e.target instanceof HTMLElement && (e.target.closest('input,select,textarea')||e.target.isContentEditable||(e.target.closest('button,a,dialog')&&[' ','Enter'].includes(e.key)&&!((bike||driving)&&e.key===' '))))return
     const key=keyAlias[e.key.toLowerCase()]||e.key.toLowerCase()
-    if(['w','a','s','d','q','e','shift','m','c','f','g','r','l','j','t',' '].includes(key)){
+    if(['w','a','s','d','q','e','shift','m','c','f','g','r','l','j','t','b',' '].includes(key)){
       if($<HTMLDialogElement>('help').open)return
       e.preventDefault()
+      if(key==='b'){if(!e.repeat)toggleBike();return}
+      if(bike&&['g','c','t'].includes(key))return
       if(key==='t'){if(!e.repeat)void talk();return}
       if(key==='j'){if(skating&&!overview&&!e.repeat)jumpQueued=true;return}
       if(key==='r'){if(!e.repeat)repair();return}
@@ -811,9 +861,9 @@ function installControls() {
     }
   })
   window.addEventListener('keyup',e=>pressed.delete(keyAlias[e.key.toLowerCase()]||e.key.toLowerCase()))
-  window.addEventListener('blur',()=>releaseInputs())
+  window.addEventListener('blur',()=>{releaseInputs();stopBike()})
   window.addEventListener('focus',()=>{lastCandidateUpdate=lastObstacles=0;updateWorldSigns()})
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)releaseInputs();else if(ready){updateEnvironment(true);refreshFeeds();renderActivity()}})
+  document.addEventListener('visibilitychange',()=>{if(document.hidden){releaseInputs();stopBike()}else if(ready){updateEnvironment(true);refreshFeeds();renderActivity()}})
   window.addEventListener('online',()=>{if(ready)refreshFeeds(true)})
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-key]')) {
     const key=btn.dataset.key!
@@ -825,7 +875,7 @@ function installControls() {
   let drag: {id:number;x:number}|undefined
   const orbitSurface=$('app')
   orbitSurface.addEventListener('pointerdown',e=>{
-    if(overview||driving||!ready||e.button!==0||e.target instanceof Element&&e.target.closest('button,a,aside,header,footer,dialog,.hud-panel,.touch-controls,.maplibregl-ctrl'))return
+    if(overview||driving||bike||!ready||e.button!==0||e.target instanceof Element&&e.target.closest('button,a,aside,header,footer,dialog,.hud-panel,.touch-controls,.maplibregl-ctrl'))return
     drag={id:e.pointerId,x:e.clientX};orbitSurface.setPointerCapture(e.pointerId)
   })
   orbitSurface.addEventListener('pointermove',e=>{
@@ -854,7 +904,7 @@ function installControls() {
   $('pins-btn').onclick=()=>setPointers(!$<HTMLInputElement>('show-pointers').checked)
   $('show-pointers').addEventListener('change',()=>setPointers($<HTMLInputElement>('show-pointers').checked))
   $('events-btn').addEventListener('click',()=>{selectedPlace=undefined;$<HTMLInputElement>('place-search').value='';$<HTMLSelectElement>('place-filter').value='events';lastCandidateUpdate=0;setTab('places');updatePlaceMap()})
-  $('help-btn').addEventListener('click',()=>{releaseInputs();if(car)car.speed=0;if(skate)skate.speed=0;$<HTMLDialogElement>('help').showModal()})
+  $('help-btn').addEventListener('click',()=>{releaseInputs();if(car)car.speed=0;if(skate)skate.speed=0;stopBike();$<HTMLDialogElement>('help').showModal()})
   $('retry-btn').addEventListener('click',()=>location.reload())
 }
 async function initialize() {
@@ -921,7 +971,7 @@ async function initialize() {
     if(hit){const place=allPlaces.find(p=>p.id===hit.properties?.id);if(place){showPlace(place);return}}
     const candidate={lng:event.lngLat.lng,lat:event.lngLat.lat}
     if(blockAt(candidate)){notice('Choose a street or open space');return}
-    activeWiki?.abort();frameWork.cancel('geography');frameWork.cancel('terrain');relocating=true;worldData={buildings:[],transport:[],water:[],parks:[]};driveGeoAt=undefined;lastGeoQuery=0;driveDataDirty=true;walkSpeed=0;driving=false;skating=false;skate=undefined;pendingSkate=false;car=undefined;avatar.setSkateboard(false);stopDriveView();surface=ground;decks=[];position=candidate;selectedPlace=undefined;footAt=undefined;trail=[{...position}];wikiAt=undefined;lastWiki=0
+    clearBike();activeWiki?.abort();frameWork.cancel('geography');frameWork.cancel('terrain');relocating=true;worldData={buildings:[],transport:[],water:[],parks:[]};driveGeoAt=undefined;lastGeoQuery=0;driveDataDirty=true;walkSpeed=0;driving=false;skating=false;skate=undefined;pendingSkate=false;car=undefined;avatar.setSkateboard(false);stopDriveView();surface=ground;decks=[];position=candidate;selectedPlace=undefined;footAt=undefined;trail=[{...position}];wikiAt=undefined;lastWiki=0
     map.jumpTo({center:point(),zoom:roadZoom(),pitch:0,bearing:0});setOverview(false);avatar.update(position,playerHeading,false,false,0);avatar.setVehicle(car,false,0,false);follow();updateHud();void refreshWiki(true)
   })
 }

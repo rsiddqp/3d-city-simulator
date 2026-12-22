@@ -129,6 +129,16 @@ export class AvatarLayer implements CustomLayerInterface {
   setFacades(features:MapGeoJSONFeature[]){if(!this.driveRenderer?.enabled)this.facades.receive(features,this.position)}
   setStorefronts(places:Place[],features:MapGeoJSONFeature[]){this.storefronts.receive(places,features,this.position)}
   setTraffic(features:MapGeoJSONFeature[],blocked:(p:Location)=>boolean,detail?:CityDetail,heading=0,segments?:StreetSegment[]){this.traffic.receive(features,this.position,blocked,detail,heading,segments);this.urban.receive(segments??streetSegments(features,this.position,260),this.position,p=>blocked(p)||!!detail?.road(p))}
+  setBike(bike?:import('./bike').Bike){
+    if(this.driveRenderer)this.driveRenderer.bike=bike
+    if(bike){
+      this.avatar.visible=false
+      const h=bike.heading*Math.PI/180
+      this.headlight.intensity=this.night*48
+      this.headlight.position.set(0,this.floor+1,0)
+      this.headTarget.position.set(Math.sin(h)*13,this.floor+.05+this.slope*13,-Math.cos(h)*13)
+    }
+  }
   setVehicle(car:VehicleState|undefined,driving:boolean,dt:number,braking:boolean){this.avatar.visible=!driving;this.headlight.intensity=driving&&car?this.night*95:0;if(driving&&car){const h=car.heading*Math.PI/180;this.headlight.position.set(Math.sin(h)*1.9,this.floor+.7+this.slope*1.9,-Math.cos(h)*1.9);this.headTarget.position.set(Math.sin(h)*21,this.floor+.05+this.slope*21,-Math.cos(h)*21)}this.traffic.setPlayerCar(car?.position);this.vehicle.update(car,this.position,dt,braking);if(car&&driving){this.vehicle.group.position.y+=this.floor;this.vehicle.group.rotation.set(Math.atan(this.slope),-car.heading*Math.PI/180,0,"YXZ")};if(!this.driveRenderer?.enabled)this.map?.triggerRepaint()}
   setEnvironment(env:CityEnvironment){
     this.environment=env

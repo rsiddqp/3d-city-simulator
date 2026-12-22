@@ -1,3 +1,5 @@
+import type {Bike} from './bike'
+import {Handlebars} from './handlebars'
 import * as THREE from 'three'
 import type {Location} from './geo'
 import {move} from './geo'
@@ -23,6 +25,10 @@ export class DriveRenderer {
  private dropCount=260
  private quality:0|1|2=0
  private skyDome:THREE.Mesh
+ bike?:Bike
+ private cockpit?:Handlebars
+ private pitch=0
+ private riding=false
  elevation=0
  grade=0
  ceiling=Infinity
@@ -150,7 +156,8 @@ void main(){
  render(p:Location,heading:number,speed:number,wide:boolean,dt:number,blocked:(p:Location)=>boolean,rawDt=dt,driving=true){
   if(!this.active)return
   this.resize();this.world.update(p);this.updateRain(dt)
-  const wantedFov=driving?(this.camera.aspect<.75?65:57):(this.camera.aspect<.75?72:66);const nextFov=this.camera.fov+(wantedFov-this.camera.fov)*(1-Math.exp(-6*Math.max(.016,dt)));if(Math.abs(nextFov-this.camera.fov)>.03){this.camera.fov=nextFov;this.camera.updateProjectionMatrix()}
+  const bike=this.bike
+  const wantedFov=bike?(this.camera.aspect<.8?90:72)+bike.speed*.44:driving?(this.camera.aspect<.75?65:57):(this.camera.aspect<.75?72:66);const nextFov=this.camera.fov+(wantedFov-this.camera.fov)*(1-Math.exp(-6*Math.max(.016,dt)));if(Math.abs(nextFov-this.camera.fov)>.03){this.camera.fov=nextFov;this.camera.updateProjectionMatrix()}
   if(rawDt>0&&rawDt<.5){
    const ms=rawDt*1000;this.smoothFrame=this.smoothFrame*.95+ms*.05
    this.frameSamples.push(ms);if(this.frameSamples.length>120)this.frameSamples.shift()
@@ -158,6 +165,27 @@ void main(){
     this.ratio=this.autoQuality.scale;this.resize(true)
    }
   }
+  if(bike){
+   this.pitch+=(Math.atan(this.grade)-this.pitch)*(1-Math.exp(-9*dt))
+   this.camera.position.set(0,this.elevation+1.58+.006*Math.sin(bike.travel*3),0)
+   this.camera.rotation.set(this.pitch-.099-.024*bike.brake,-heading*Math.PI/180,-bike.lean,'YXZ')
+   this.camera.updateMatrixWorld()
+   this.riding=true
+  }else{
+   if(this.riding){this.state=undefined;this.riding=false;this.pitch=0}
+   this.camera.up.set(0,1,0)
+   this.chase(p,heading,wide,speed,driving,dt,blocked)
+  }
+  this.renderer.info.autoReset=!bike
+  if(bike)this.renderer.info.reset()
+  this.renderer.render(this.scene,this.camera)
+  if(bike){
+   this.cockpit??=new Handlebars()
+   this.cockpit.draw(this.renderer,bike,this.camera.aspect,this.environment.daylight)
+  }
+  if(performance.now()-this.lastMetrics>1000){this.lastMetrics=performance.now();this.container.dataset.resolutionScale=this.ratio.toFixed(2);this.container.dataset.frameTime=this.smoothFrame.toFixed(1);const sorted=[...this.frameSamples].sort((a,b)=>a-b);this.container.dataset.frameP95=(sorted[Math.floor((sorted.length-1)*.95)]||0).toFixed(1);this.container.dataset.drawCalls=String(this.renderer.info.render.calls);this.container.dataset.triangles=String(this.renderer.info.render.triangles)}
+ }
+ private chase(p:Location,heading:number,wide:boolean,speed:number,driving:boolean,dt:number,blocked:(p:Location)=>boolean){
   const target=chaseState(heading,wide,speed,driving)
   if(this.camera.aspect<.75){target.distance*=1.27;target.height*=1.15;target.lookAhead+=1.1}
   this.state=this.state?smoothChase(this.state,target,Math.min(.1,dt)):target
@@ -170,13 +198,12 @@ void main(){
   this.camPoint.set(-fx*safe,Math.min(this.ceiling-1.15,this.elevation+s.height-this.grade*safe*.6),-fz*safe)
   this.look.set(fx*s.lookAhead,this.elevation+this.grade*s.lookAhead*.6+(driving?.85:1.85)+s.height*.025,fz*s.lookAhead)
   this.camera.position.copy(this.camPoint);this.camera.lookAt(this.look);this.camera.updateMatrixWorld()
-  this.renderer.render(this.scene,this.camera)
-  if(performance.now()-this.lastMetrics>1000){this.lastMetrics=performance.now();this.container.dataset.resolutionScale=this.ratio.toFixed(2);this.container.dataset.frameTime=this.smoothFrame.toFixed(1);const sorted=[...this.frameSamples].sort((a,b)=>a-b);this.container.dataset.frameP95=(sorted[Math.floor((sorted.length-1)*.95)]||0).toFixed(1);this.container.dataset.drawCalls=String(this.renderer.info.render.calls);this.container.dataset.triangles=String(this.renderer.info.render.triangles)}
+
  }
  project(p:Location,origin:Location,height=2){
   this.point.copy(local(origin,p));this.point.y=height;this.point.project(this.camera)
   if(this.point.z>1||this.point.z< -1)return undefined
   return {x:(this.point.x+1)*this.lastWidth/2,y:(1-this.point.y)*this.lastHeight/2}
  }
- dispose(){this.observer.disconnect();this.stop();this.renderer.dispose();this.renderer.domElement.remove();this.scene.remove(this.world.group,this.skyDome,this.drops);this.drops.geometry.dispose();(this.drops.material as THREE.Material).dispose();this.skyDome.geometry.dispose();(this.skyDome.material as THREE.Material).dispose()}
+ dispose(){this.cockpit?.dispose();this.observer.disconnect();this.stop();this.renderer.dispose();this.renderer.domElement.remove();this.scene.remove(this.world.group,this.skyDome,this.drops);this.drops.geometry.dispose();(this.drops.material as THREE.Material).dispose();this.skyDome.geometry.dispose();(this.skyDome.material as THREE.Material).dispose()}
 }

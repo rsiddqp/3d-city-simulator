@@ -174,3 +174,31 @@
 #chat-line{margin:7px 0;font:15px/1.4 system-ui;overflow-wrap:anywhere}
 #chat-source{font-size:12px;color:#a4efc8}
 @media(pointer:coarse),(max-width:700px){#talk{bottom:32%;left:auto;right:12px;transform:none}#local-chat{top:18%;max-height:40%;overflow:auto}#talk kbd{display:none}}
+
+#bike-btn{display:flex;align-items:center;gap:6px;color:#adffdb}
+#bike-btn[aria-pressed=true]{color:#122a24;background:#9bf6c7}
+#bike-btn[aria-pressed=true]::after{content:'×';font-size:18px}
+#app.cycling .touch-controls,#app.cycling .bottom,#app.cycling .minimap,#app.cycling .route-stats,#app.cycling .interact-place,#app.cycling .live-city-btn{display:none}
+#app.cycling .toast{bottom:auto;top:29%;pointer-events:none}
+#bike-dial{
+ --accent:#a5ffdb;--thumb:0px,0px;
+ position:absolute;bottom:calc(22px + env(safe-area-inset-bottom));left:calc(18px + env(safe-area-inset-left));z-index:8;
+ width:clamp(126px,36vmin,164px);aspect-ratio:1;border-radius:50%;touch-action:none;user-select:none;
+ -webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;cursor:grab;background:radial-gradient(circle,#112529aa 41%,#071a20d6 42%);
+ border:1px solid #ffffff75;box-shadow:0 5px 24px #0003,inset 0 0 0 5px #0c171942;
+ color:var(--accent);font:800 11px system-ui;letter-spacing:1.4px
+}
+#bike-dial>*{position:absolute;pointer-events:none}
+#bike-dial strong,#bike-dial b{left:50%;transform:translateX(-50%)}
+#bike-dial strong{top:9%}
+#bike-dial b{bottom:9%;font-size:10px;color:#ffc2a5}
+#bike-dial i{left:9%;top:50%;transform:translateY(-55%);font:26px system-ui;color:white}
+#bike-dial i+i{left:auto;right:9%}
+#bike-dial em{top:50%;left:50%;width:36%;aspect-ratio:1;border-radius:50%;transform:translate(-50%,-50%) translate(var(--thumb));background:#d2f9ebaa;border:2px solid var(--accent);box-shadow:0 3px 8px #0005;transition:transform .15s ease-out}
+#bike-dial.engaged{border-color:var(--accent)}
+#bike-dial.braking{--accent:#ff9969}
+#bike-dial.engaged em{transition:none;background:var(--accent)}
+@media(max-width:480px){#app .brand{display:none}#app .top-actions #drive-quality{font-size:0;min-width:41px;padding:4px}#drive-quality::after{content:"◈";font-size:16px}#app .top-actions{width:100%;justify-content:space-between}#app .top-actions .icon-btn{min-height:42px;min-width:36px}}
+@media(max-width:850px){#app.cycling .location,#app.cycling .wiki-panel.collapsed .eyebrow,#app.cycling .wiki-panel.collapsed h2{display:none}#app.cycling .wiki-panel.collapsed{top:65px;right:10px}#app.cycling .wiki-panel:not(.collapsed){top:65px}}
+@media(min-width:851px) and (max-width:1100px){#app .top-actions .status,#app .brand div{display:none}}
+@media(min-width:851px) and (pointer:fine){#bike-dial{width:116px;opacity:.7}#bike-dial:hover{opacity:1}}
