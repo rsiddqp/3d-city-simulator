@@ -40,9 +40,32 @@ export async function getFootfall(p:Location,signal?:AbortSignal):Promise<Footfa
  }catch{return {readings:[],source:'unavailable'}}
 }
 export function nearestReading(data:Footfall,p:Location,now=Date.now()){return data.readings.map(r=>({...r,meters:distance(r.location,p),status:freshness(r.latest,now,45)})).filter(r=>r.meters<450&&r.status!=='unavailable').sort((a,b)=>(a.status===b.status?0:a.status==='recent'?-1:1)||a.meters-b.meters)[0]}
+// Counts are crossings per hour. Estimate concurrent walkers on nearby
+// corridors, blending several counters so one quiet doorway cannot empty a block.
+const clock=new Intl.DateTimeFormat('en-AU',{timeZone:'Australia/Melbourne',weekday:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
 export function crowdDensity(data:Footfall,p:Location,now=new Date()){
- const r=nearestReading(data,p,now.getTime())
- if(r&&r.status==='recent')return Math.max(8,Math.min(46,Math.round(10+r.count/75)))
- const hour=Number(new Intl.DateTimeFormat('en-AU',{hour:'2-digit',hourCycle:'h23',timeZone:'Australia/Melbourne'}).format(now))
- return hour>=7&&hour<21?28:hour>=5&&hour<7||hour>=21&&hour<23?15:7
+ const readings=data.readings.map(r=>({r,d:distance(p,r.location)}))
+  .filter(({r,d})=>d<450&&freshness(r.latest,now.getTime(),45)==='recent'&&Number.isFinite(r.count)&&r.count>=0)
+  .sort((a,b)=>a.d-b.d).slice(0,4)
+ if(readings.length){
+  let sum=0,weight=0
+  for(const {r,d} of readings){
+   const w=1/(1+(d/90)**2)
+   weight+=w;sum+=w*Math.min(110,10+r.count/28)
+  }
+  return Math.round(sum/weight)
+ }
+ const time=Object.fromEntries(clock.formatToParts(now).map(x=>[x.type,x.value]))
+ const h=+time.hour+Number(time.minute)/60,weekend=['Sat','Sun'].includes(time.weekday)
+ const peak=(hour:number,width:number)=>Math.exp(-(((h-hour)/width)**2))
+ const near=(lng:number,lat:number,r=420)=>Math.max(0,1-distance(p,{lng,lat})/r)
+ const station=Math.max(near(144.9525,-37.8185),near(144.9671,-37.8183),near(144.9628,-37.8098),near(144.956,-37.812))
+ const retail=Math.max(near(144.964,-37.8135,620),near(144.9569,-37.8076),near(144.9687,-37.8179))
+ const river=Math.max(near(144.962,-37.82,680),near(144.966,-37.817,500))
+ const park=near(144.9546,-37.8108,250)
+ const commute=(weekend?.18:1)*(peak(8.5,1.65)+peak(17.4,1.8))
+ const daytime=Math.min(1,Math.max(0,(h-5)/4),Math.max(0,(22-h)/4))
+ return Math.round(Math.min(104,6+daytime*(weekend?25:29)+peak(13,2)*16+
+  commute*(24+station*37)+retail*peak(14,4)*(weekend?52:38)+river*peak(20,3)*41+
+  park*(peak(8,2)+peak(17,2))*12))
 }

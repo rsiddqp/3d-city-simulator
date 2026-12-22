@@ -164,3 +164,13 @@
  #app.native-driving .wiki-panel:not(.collapsed)~.interact-place{display:none}
  #app.native-driving .toast{bottom:19%;pointer-events:none}
 }
+
+#talk,#local-chat{position:absolute;z-index:6;left:50%;transform:translateX(-50%);background:#102326f5;color:#f4f9f7;border:1px solid #a4efc876;pointer-events:auto}
+#talk{left:calc(50% + 114px);bottom:clamp(154px,23%,210px);padding:10px 17px;border-radius:24px;min-height:44px;font-weight:700;touch-action:manipulation}
+#talk kbd{color:#a4efc8;margin-right:5px}
+#local-chat{top:15%;width:min(370px,90vw);padding:15px 36px 15px 17px;border-radius:17px;box-shadow:0 8px 25px #0003}
+#local-chat small{color:#a4efc8;font:bold 10px system-ui;letter-spacing:1.6px}
+#chat-close{position:absolute;top:0;right:0;background:none;border:0;color:white;font-size:21px;width:38px;height:38px}
+#chat-line{margin:7px 0;font:15px/1.4 system-ui;overflow-wrap:anywhere}
+#chat-source{font-size:12px;color:#a4efc8}
+@media(pointer:coarse),(max-width:700px){#talk{bottom:32%;left:auto;right:12px;transform:none}#local-chat{top:18%;max-height:40%;overflow:auto}#talk kbd{display:none}}

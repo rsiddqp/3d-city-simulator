@@ -106,7 +106,10 @@ export class TrafficSimulation{
   this.inLane=laneIndex(segments);this.signalPosts=[];this.signalsReady=false
   if(!this.initialized){this.fill(p,true);this.initialized=this.actors.length>0}
  }
- setActivitySamples(car:ActivitySample[],pedestrian:ActivitySample[]){this.activity={car,pedestrian}}
+ setActivitySamples(car:ActivitySample[],pedestrian:ActivitySample[]){this.activity={car,pedestrian}
+  // Reweight existing paths without rescanning the street graph.
+  for(const kind of ['pedestrian','car'] as const)for(const row of this.spawnPools[kind]||[])
+   row.weight=this.sampleWeight(lerp(row.e.start,row.e.end,.5),kind)}
  private sampleWeight(p:Location,k:ActorKind){
   if(k==='tram')return 1
   const samples=this.activity[k]
@@ -119,7 +122,7 @@ export class TrafficSimulation{
  setWeather(rain:number){this.rain=Math.max(0,Math.min(1,rain))}
  setDensity(kind:ActorKind,n:number){this.limits[kind]=Math.max(0,Math.round(n))}
  private route(e:Edge,k:ActorKind,side:number):Leg|undefined{
-  const key=e.segment.key+'|'+e.dir+':'+k+':'+(k==='pedestrian'?side:0)
+  const key=e.segment.key+'|'+e.dir+':'+k+':'+(k==='pedestrian'&&e.segment.kind==='road'?side:0)
   if(this.routes.has(key))return this.routes.get(key)||undefined
   const l=straight(e,k,side)
   if(k==='tram'){this.routes.set(key,l);return l}
@@ -131,8 +134,8 @@ export class TrafficSimulation{
   let previousOffset:number|undefined
   for(let i=0;i<=n;i++){
    const center=move(e.start,e.heading,inset+len*i/n)
-   const nominal=k==='car'?-Math.min(e.segment.width*.30,4):e.segment.kind==='path'?0:side*(e.segment.width/2+1.1)
-   let offsets=k==='car'?[-3.6,-4.8,-2.3,-6.1,-1.7,-7.4]:e.segment.kind==='path'?[0,.5,-.5,1,-1,2,-2]:Array.from({length:35},(_,j)=>side*(1.5+j*.6))
+   const nominal=k==='car'?-Math.min(e.segment.width*.30,4):e.segment.kind==='path'?-.38:side*(e.segment.width/2+1.35)-.47
+   let offsets=k==='car'?[-3.6,-4.8,-2.3,-6.1,-1.7,-7.4]:e.segment.kind==='path'?[nominal,0,.5,-.5,1,-1,2,-2]:Array.from({length:35},(_,j)=>side*(1.5+j*.6))
    if(e.segment.bridge)offsets=[nominal]
    else if(!env.covers?.(center))offsets=[nominal,...offsets]
    const candidates=offsets.map(o=>({o,p:move(center,e.heading+90,o)})).filter(x=>!this.blocked(x.p)&&(k!=='pedestrian'||!env.road?.(x.p)||e.segment.kind==='path'&&e.segment.length<14))
@@ -227,6 +230,23 @@ export class TrafficSimulation{
   for(const j of this.junctions.values()){const d=distance(p,j.position);if(d<meters&&Math.abs(delta(bearing(p,j.position),h))<45){const s=this.signalAt(j.position,h);if(s){best=s;meters=d}}}
   return best
  }
+ private speaker?:number
+ pedestrianNear(p:Location,talk=false){
+  let nearest:TrafficActor|undefined,range=6
+  for(const a of this.actors){
+   if(a.kind!=='pedestrian'||a.impact>0)continue
+   const d=distance(p,a.position)
+   if(d>range||Math.abs(this.height(a)-this.playerHeight)>1.1)continue
+   const h=bearing(p,a.position)
+   if([.25,.5,.75].some(t=>this.blocked(move(p,h,t*d))))continue
+   nearest=a;range=d
+  }
+  if(talk&&nearest){
+   this.speaker=nearest.id
+   nearest.dwell=7
+  }
+  return nearest?.id
+ }
  private hiddenSpawn(p:Location,q:Location,k:ActorKind){
   const d=distance(p,q),angle=Math.abs(delta(bearing(p,q),this.focusHeading))
   if(d>(k==='tram'?170:145))return true
@@ -241,7 +261,7 @@ export class TrafficSimulation{
   for(const k of ['pedestrian','car','tram'] as const){
    if(only&&k!==only)continue
    const range=k==='pedestrian'?115:k==='car'?180:250
-   const localTarget=k==='pedestrian'?Math.round(this.limits[k]*.7):k==='car'?Math.round(this.limits[k]*.59):Math.min(4,this.limits[k])
+   const localTarget=k==='pedestrian'?this.limits[k]:k==='car'?Math.round(this.limits[k]*.59):Math.min(4,this.limits[k])
    const count=this.actors.filter(a=>a.kind===k&&distance(a.position,p)<range).length
    let need=Math.min(localTarget-count,Math.max(0,this.limits[k]*2-this.actors.filter(a=>a.kind===k).length))
    if(need<=0)continue
@@ -249,11 +269,11 @@ export class TrafficSimulation{
     .map(e=>{const mid=lerp(e.start,e.end,.5);return {e,d:distance(p,mid),weight:this.sampleWeight(mid,k)}}).sort((a,b)=>a.d-b.d))
    // Bias initial spawn toward the nearest sidewalks, not random streets
    // hundreds of metres away. Seed each category independently.
-   for(let attempt=0;need>0&&pool.length&&attempt<(initial?740:4);attempt++){
+   for(let attempt=0;need>0&&pool.length&&attempt<(initial?740:k==='pedestrian'?12:4);attempt++){
     const i=Math.floor(Math.pow(this.random(),initial?1.9:1.25)*pool.length),e=pool[i].e
     if(pool[i].weight<1&&this.random()>pool[i].weight)continue
     if(k==='car'&&!this.options(e,k).some(n=>n.segment.key!==e.segment.key&&Math.abs(delta(n.heading,e.heading))<130))continue
-    const side=this.random()<.5?-1:1,l=this.route(e,k,side)
+    const side=k==='pedestrian'&&e.segment.kind==='path'?-1:this.random()<.5?-1:1,l=this.route(e,k,side)
     if(!l||l.length<1)continue
     const along=l.length*(.08+this.random()*.84),s=sample(l,along),dist=distance(p,s.point)
     if(dist>range||dist<(k==='pedestrian'?7:k==='tram'?25:13)||!initial&&!this.hiddenSpawn(p,s.point,k))continue
@@ -269,17 +289,28 @@ export class TrafficSimulation{
   // Keep every actor in the visible district. Replenishment and retirement occur
   // well outside the playable foreground, never because a tile finished loading.
   this.spawnTimer+=dt
-  if(this.spawnTimer>.15){this.spawnTimer=0;const kind=(['pedestrian','car','tram'] as const)[this.maintenanceKind++%3];this.actors=this.actors.filter(a=>distance(a.position,p)<520&&(!((a.retiring||(a.stalled||0)>36)&&a.kind!=='pedestrian')||!this.hiddenSpawn(p,a.position,a.kind)));// If activity falls, retire only a small number of excess off-screen
+  if(this.spawnTimer>.15){this.spawnTimer=0;const kind=(['pedestrian','car','tram'] as const)[this.maintenanceKind++%3];this.actors=this.actors.filter(a=>distance(a.position,p)<(a.kind==='pedestrian'?235:520)&&(!((a.retiring||(a.stalled||0)>36)&&a.kind!=='pedestrian')||!this.hiddenSpawn(p,a.position,a.kind)));// If activity falls, retire only a small number of excess off-screen
    // actors per maintenance cycle; never pop an actor in front of the player.
    for(const k of [kind]){
     const range=k==='pedestrian'?115:k==='car'?180:250
-    const target=k==='pedestrian'?Math.round(this.limits[k]*.7):k==='car'?Math.round(this.limits[k]*.59):Math.min(4,this.limits[k])
+    const target=k==='pedestrian'?this.limits[k]:k==='car'?Math.round(this.limits[k]*.59):Math.min(4,this.limits[k])
     const near=this.actors.filter(a=>a.kind===k&&distance(a.position,p)<range)
     let excess=Math.max(0,near.length-target)
     if(excess){const gone=new Set(near.filter(a=>this.hiddenSpawn(p,a.position,k)).sort((a,b)=>distance(b.position,p)-distance(a.position,p)).slice(0,Math.min(excess,2)).map(a=>a.id));this.actors=this.actors.filter(a=>!gone.has(a.id))}
    }
    this.fill(p,false,kind)}
-  const motion=new Map(this.actors.map(a=>[a.id,sample(a.leg,a.along).heading]))
+  // Order walkers on each directed footway once per tick. Keep a walking
+  // gap behind slower companions and anyone who has stopped to chat.
+  const leaders=new Map<number,TrafficActor>()
+  const walkers=this.actors.filter(a=>a.kind==='pedestrian'&&!a.leg.next).sort((a,b)=>b.along-a.along)
+  const last=new Map<Leg,TrafficActor>()
+  for(const walker of walkers){
+   const ahead=last.get(walker.leg)
+   if(ahead)leaders.set(walker.id,ahead)
+   last.set(walker.leg,walker)
+  }
+  const vehicles=this.actors.filter(a=>a.kind!=='pedestrian')
+  const motion=new Map(vehicles.map(a=>[a.id,sample(a.leg,a.along).heading]))
   for(const a of this.actors){
    const l=a.leg,remaining=l.length-a.along,vehicle=a.kind!=='pedestrian'
    let desired=a.retiring?0:a.cruise*(vehicle?1-this.rain*.19:1-this.rain*.08)
@@ -287,8 +318,8 @@ export class TrafficSimulation{
     const s=!l.next&&remaining<18&&heightOn(l.edge.segment,l.edge.end)<.5?this.signalAt(l.edge.end,l.edge.heading):undefined
     if(s&&!s.green)desired=Math.min(desired,Math.sqrt(Math.max(0,remaining-.15)*5.5))
     if(l.next)desired=Math.min(desired,a.kind==='tram'?5:4.2)
-    if(s&&!l.next&&remaining<12&&this.actors.some(b=>b!==a&&b.kind!=='pedestrian'&&b.leg.next&&distance(b.position,l.edge.end)<8))desired=Math.min(desired,Math.sqrt(Math.max(0,remaining-.1)*4))
-    for(const b of this.actors){
+    if(s&&!l.next&&remaining<12&&vehicles.some(b=>b!==a&&b.leg.next&&distance(b.position,l.edge.end)<8))desired=Math.min(desired,Math.sqrt(Math.max(0,remaining-.1)*4))
+    for(const b of vehicles){
      if(a===b||b.kind==='pedestrian')continue
      const dx=(b.position.lng-a.position.lng)*88000,dz=(b.position.lat-a.position.lat)*111195
      if(Math.abs(dx)>29||Math.abs(dz)>29||Math.abs(this.height(a)-this.height(b))>2.4)continue
@@ -302,6 +333,8 @@ export class TrafficSimulation{
     }
     if(player&&Math.abs(this.height(a)-this.playerHeight)<2.4){const d=distance(a.position,player),ang=Math.abs(delta(bearing(a.position,player),sample(a.leg,a.along).heading))*Math.PI/180;if(Math.cos(ang)>0&&Math.abs(d*Math.sin(ang))<1.7&&d<13)desired=Math.min(desired,Math.max(0,(d-(a.kind==='tram'?8:4.5))*1.3))}
    }
+   const leader=leaders.get(a.id)
+   if(leader)desired=Math.min(desired,Math.max(0,leader.speed+(leader.along-a.along-1.05)*1.5))
    if(a.dwell>0){a.dwell-=dt;desired=0}
    if(a.impact>0){a.impact-=dt;desired=0}
    a.speed=approach(a.speed,desired,dt*(desired<a.speed?4.8:vehicle?1.9:3.5))
@@ -320,7 +353,7 @@ export class TrafficSimulation{
     a.leg=transition;a.along=0
    }
    const s=sample(a.leg,a.along)
-   const yaw=a.kind==='tram'&&Math.abs(delta(s.heading,a.heading))>90?(s.heading+180)%360:s.heading;a.heading=(a.heading+delta(yaw,a.heading)*(1-Math.exp(-dt*(a.kind==='tram'?5:9)))+360)%360
+   const yaw=a.id===this.speaker&&a.dwell>0?bearing(a.position,p):a.kind==='tram'&&Math.abs(delta(s.heading,a.heading))>90?(s.heading+180)%360:s.heading;a.heading=(a.heading+delta(yaw,a.heading)*(1-Math.exp(-dt*(a.kind==='tram'?5:9)))+360)%360
    if(a.impulse>.015){const shifted=move({lat:s.point.lat+a.offset.lat,lng:s.point.lng+a.offset.lng},a.impactHeading,a.impulse*dt);if(!this.blocked(shifted)){a.offset={lat:shifted.lat-s.point.lat,lng:shifted.lng-s.point.lng}}a.impulse*=Math.exp(-dt*3)}
    if(a.impact<=0){const decay=Math.exp(-dt*.48);a.offset.lat*=decay;a.offset.lng*=decay}
    a.position={lat:s.point.lat+a.offset.lat,lng:s.point.lng+a.offset.lng};a.phase+=a.speed*dt*5;a.stalled=a.speed<.25?(a.stalled||0)+dt:0

@@ -489,6 +489,15 @@ export class DriveWorld{
     for(const side of [-1,1])strip(batches.curb,start,end,.18,-.078,side*(r.width/2+.14),4)
    }
    }
+   // Keep wheel wear and edge lines inside the carriageway, clear of junctions.
+   if(len>24&&r.width>=7){
+    const start=a.clone().addScaledVector(dir,8),end=c.clone().addScaledVector(dir,-8)
+    for(const side of [-1,1]){
+     const lane=Math.min(3,r.width/4)
+     for(const wheel of [-.74,.74])strip(batches.road,start,end,.32,-.076,side*(lane+wheel),4,new THREE.Color(0xe9eaeb))
+     if(!surveyed&&r.width>=10)strip(batches.paint,start,end,.09,-.036,side*(r.width/2-.36))
+    }
+   }
    // Representative road paint, physically scaled. Leave junction approach gaps.
    if(r.width>=8&&len>13){for(let d=4;d<len-4;d+=8){
     const start=a.clone().addScaledVector(dir,d),end=a.clone().addScaledVector(dir,Math.min(d+3.2,len-4))

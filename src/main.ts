@@ -1,3 +1,4 @@
+import {localTip} from './conversation'
 import {ground,sampleSurface,overhead} from './elevation'
 import {bindSteering} from './touch'
 import maplibregl, { type MapGeoJSONFeature } from 'maplibre-gl'
@@ -724,7 +725,7 @@ function frame(now: number) {
     }
     if(now-lastSignUpdate>65){lastSignUpdate=now;updateWorldSigns(now)}
     if(now-lastBuildings>1000){lastBuildings=now;loadBuildings()}
-    if(now-lastHud>500){lastHud=now;updateHud();void refreshWiki();void refreshFootfall();updateWikiMarkers();updateEnvironment()}
+    if(now-lastHud>500){lastHud=now;updateTalk();updateHud();void refreshWiki();void refreshFootfall();updateWikiMarkers();updateEnvironment()}
   }
   if(ready&&!overview)frameWork.run(Math.max(.9,Math.min(3.0,12-(performance.now()-now))))
   requestAnimationFrame(frame)
@@ -750,6 +751,39 @@ function reset() {
   wikiAt=undefined;lastWiki=0;footAt=undefined;updateHud();void refreshWiki(true);void refreshFootfall(true);updateActivityDensity()
   notice('Returned to Flagstaff Gardens')
 }
+let chatRequest:AbortController|undefined,chatTurn=0,chatOrigin:Location|undefined,chatTimer=0
+function dismissChat(){
+ chatRequest?.abort()
+ chatRequest=undefined
+ window.clearTimeout(chatTimer)
+ $('local-chat').hidden=true
+}
+function updateTalk(){
+ const active=ready&&!overview&&!driving&&guideCollapsed
+ $('talk').hidden=!active||avatar.pedestrianNear()===undefined
+ if(chatRequest&&(!active||chatOrigin&&distance(position,chatOrigin)>9))dismissChat()
+}
+async function talk(){
+ if(!ready||overview||driving)return
+ if(avatar.pedestrianNear(true)===undefined){notice('Move within 6 m of a pedestrian to talk');return}
+ if(!guideCollapsed){guideCollapsed=true;setTab(activeTab,false)}
+ dismissChat()
+ if(!chatOrigin||distance(position,chatOrigin)>100)chatTurn=0
+ const here=chatOrigin={...position},request=chatRequest=new AbortController()
+ $('local-chat').hidden=false
+ $('chat-line').textContent='Let me think…'
+ const link=$<HTMLAnchorElement>('chat-source')
+ link.hidden=true
+ const deadline=window.setTimeout(()=>request.abort(),3500)
+ const [latest,articles]=await Promise.all([loadEvents(request.signal),getWiki(here,true,request.signal).catch(()=>undefined)])
+ window.clearTimeout(deadline)
+ if(chatRequest!==request)return
+ const snapshot=latest&&(!events||Date.parse(latest.retrieved)>=Date.parse(events.retrieved))?latest:events
+ const tip=localTip(here,snapshot,articles?.places.length?articles:wiki,chatTurn++)
+ $('chat-line').textContent=tip.line
+ if(/^https:\/\//.test(tip.url)){link.href=tip.url;link.textContent=tip.source+' ↗';link.hidden=false}
+ chatTimer=window.setTimeout(dismissChat,10500)
+}
 function switchCamera(){wideView=!wideView;$('camera-btn').innerHTML=wideView?'◉ <span>Wide</span>':'◉ <span>Close</span>';notice(wideView?'Wide camera':'Close camera');follow()}
 function installControls() {
   window.addEventListener('drive-renderer-lost',()=>{rendererFailed=true;stopDriveView();$('drive-quality').hidden=true;follow();notice('Graphics reset · switched to map renderer')})
@@ -757,12 +791,15 @@ function installControls() {
 
   const repair=()=>{if(driving&&car&&Math.abs(car.speed)<.35){car.damage=0;updateVehicleHud();notice('Vehicle repaired')}}
   $('repair-car').addEventListener('click',repair)
+  $('talk').onclick=talk
+  $('chat-close').onclick=dismissChat
   window.addEventListener('keydown',e=>{
     if(e.target instanceof HTMLElement && (e.target.closest('input,select,textarea')||e.target.isContentEditable||(e.target.closest('button,a,dialog')&&[' ','Enter'].includes(e.key)&&!(driving&&e.key===' '))))return
     const key=keyAlias[e.key.toLowerCase()]||e.key.toLowerCase()
-    if(['w','a','s','d','q','e','shift','m','c','f','g','r','l','j',' '].includes(key)){
+    if(['w','a','s','d','q','e','shift','m','c','f','g','r','l','j','t',' '].includes(key)){
       if($<HTMLDialogElement>('help').open)return
       e.preventDefault()
+      if(key==='t'){if(!e.repeat)void talk();return}
       if(key==='j'){if(skating&&!overview&&!e.repeat)jumpQueued=true;return}
       if(key==='r'){if(!e.repeat)repair();return}
       if(key==='g'){if(!e.repeat){if(e.shiftKey&&!driving&&!skating&&ready&&!overview)mountSkateboard();else toggleCar()}return}

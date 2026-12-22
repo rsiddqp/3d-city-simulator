@@ -132,7 +132,7 @@ export class AvatarLayer implements CustomLayerInterface {
   setVehicle(car:VehicleState|undefined,driving:boolean,dt:number,braking:boolean){this.avatar.visible=!driving;this.headlight.intensity=driving&&car?this.night*95:0;if(driving&&car){const h=car.heading*Math.PI/180;this.headlight.position.set(Math.sin(h)*1.9,this.floor+.7+this.slope*1.9,-Math.cos(h)*1.9);this.headTarget.position.set(Math.sin(h)*21,this.floor+.05+this.slope*21,-Math.cos(h)*21)}this.traffic.setPlayerCar(car?.position);this.vehicle.update(car,this.position,dt,braking);if(car&&driving){this.vehicle.group.position.y+=this.floor;this.vehicle.group.rotation.set(Math.atan(this.slope),-car.heading*Math.PI/180,0,"YXZ")};if(!this.driveRenderer?.enabled)this.map?.triggerRepaint()}
   setEnvironment(env:CityEnvironment){
     this.environment=env
-    const d=env.daylight,night=1-d;this.night=night
+    const d=env.daylight,night=1-d;this.night=night;this.trees.daylight=d
     this.ambient.color.set(0xb1c5ec).lerp(new THREE.Color(0xe6f2ff),d)
     this.ambient.groundColor.set(0x596272).lerp(new THREE.Color(0x85786b),d)
     this.ambient.intensity=.85+d*.80
@@ -149,6 +149,7 @@ export class AvatarLayer implements CustomLayerInterface {
   setCarDensity(value:number){this.traffic.setCarDensity(value,this.position)}
   setCrowdDensity(value:number){this.traffic.setDensity(value,this.position)}
   occupiedForSummon(p:Location){return this.traffic.occupiedForSummon(p)}
+  pedestrianNear(talk=false){return this.traffic.pedestrianNear(this.position,talk)}
   trafficCounts(){return this.traffic.counts()}
   trafficImpact(previous:Location,next:Location,heading:number,speed:number){return this.traffic.impact(previous,next,heading,speed)}
   trafficSignal(p:Location,h:number){return this.traffic.signal(p,h)}

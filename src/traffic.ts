@@ -103,7 +103,7 @@ export class CityTraffic {
  private meshes:Record<string,THREE.InstancedMesh>={}
  private sim=new TrafficSimulation()
  private matrix=new THREE.Object3D()
- private max=120
+ private max=220
  private mobile=matchMedia('(max-width:760px), (pointer:coarse)').matches
  private tint=new THREE.Color()
  private playerCar?:Location
@@ -117,13 +117,15 @@ export class CityTraffic {
   }
   add('body',new THREE.CapsuleGeometry(.18,.34,4,8),0xffffff)
   add('hips',new THREE.BoxGeometry(.27,.20,.20),0xffffff)
-  add('shoe',new RoundedBoxGeometry(.13,.10,.25,1,.025),0xffffff,300)
-  add('hand',new THREE.SphereGeometry(.058,7,5),0xffffff,300)
+  add('shoe',new RoundedBoxGeometry(.13,.10,.25,1,.025),0xffffff,440)
+  add('hand',new THREE.SphereGeometry(.058,7,5),0xffffff,440)
   add('bag',new RoundedBoxGeometry(.25,.32,.16,1,.035),0xffffff,150)
   add('head',new THREE.SphereGeometry(.14,10,8),0xffffff)
-  add('leg',new THREE.CapsuleGeometry(.073,.45,3,7),0xffffff,300)
-  add('arm',new THREE.CapsuleGeometry(.061,.36,3,7),0xffffff,300)
-  add('hair',new THREE.SphereGeometry(.145,9,6,0,Math.PI*2,0,Math.PI*.53),0x38302c)
+  add('leg',new THREE.CapsuleGeometry(.073,.45,3,7),0xffffff,440)
+  add('arm',new THREE.CapsuleGeometry(.061,.36,3,7),0xffffff,440)
+  add('hair',new THREE.SphereGeometry(.145,9,6,0,Math.PI*2,0,Math.PI*.53),0xffffff,300)
+  add('trim',new THREE.BoxGeometry(1,1,1),0xffffff,900)
+  add('detail',new THREE.SphereGeometry(.5,7,5),0xffffff,1000)
   add('carbody',new RoundedBoxGeometry(1.78,.66,4.15,2,.10),0xffffff,80)
   const cabin=new THREE.BoxGeometry(1.47,.57,2.12)
   const pos=cabin.getAttribute('position')
@@ -158,7 +160,7 @@ export class CityTraffic {
   add('tramPantograph',new THREE.BoxGeometry(.09,.09,1.23),0x4e585d,32)
  }
  receive(features:MapGeoJSONFeature[],position:Location,blocked:(p:Location)=>boolean,detail?:CityDetail,heading=0,segments?:StreetSegment[]){this.sim.receive(segments??streetSegments(features,position,560),position,blocked,detail?{signals:detail.signals,covers:p=>detail.covers(p),sidewalk:p=>detail.sidewalk(p),road:p=>detail.road(p)}:{},heading,this.playerCar)}
- setDensity(value:number,_p:Location){this.sim.setDensity('pedestrian',Math.min(this.mobile?36:65,Math.max(10,value+8)))}
+ setDensity(value:number,_p:Location){this.sim.setDensity('pedestrian',Math.min(this.mobile?68:108,Math.max(5,value)))}
  setActivitySamples(car:ActivitySample[],pedestrian:ActivitySample[]){this.sim.setActivitySamples(car,pedestrian)}
  setTramDensity(value:number){this.sim.setDensity('tram',value)}
  setAtmosphere(night:number,rain:number){
@@ -171,12 +173,13 @@ export class CityTraffic {
  occupiedForSummon(p:Location){return this.sim.actors.some(a=>distance(a.position,p)<(a.kind==='tram'?12:a.kind==='car'?5:2.5))}
  impact(previous:Location,next:Location,heading:number,speed:number){return this.sim.impact(previous,next,heading,speed)}
  signal(p:Location,h:number){return this.sim.nearbySignal(p,h)}
+ pedestrianNear(p:Location,talk=false){return this.sim.pedestrianNear(p,talk)}
  counts(){return {pedestrians:this.sim.actors.filter(a=>a.kind==='pedestrian').length,cars:this.sim.actors.filter(a=>a.kind==='car').length,trams:this.sim.actors.filter(a=>a.kind==='tram').length}}
  update(p:Location,dt:number,heading=0){
   if(!this.group.visible)return
   this.sim.step(p,dt,this.playerCar,heading)
   const counts:Record<string,number>={}
-  const palette=[0x3a5e75,0xc77145,0x417d69,0xd9c5a1,0x8c6a9a,0x8099ad]
+  const palette=[0x3a5e75,0xc77145,0x417d69,0xd9c5a1,0x8c6a9a,0x8099ad,0x2a3544,0xe5e1d5,0xa84c4d,0x478e99,0xd8a646,0x564651]
   const auto=[0xc9ced2,0x36596d,0xbb554d,0xe9daac,0x3f555e,0x384246]
   const place=(name:string,x:number,y:number,z:number,angle:number,rx=0,rz=0,color?:number,sx=1,sy=1,sz=1)=>{
    const mesh=this.meshes[name];const i=counts[name]||0;if(i>=mesh.instanceMatrix.count)return
@@ -194,17 +197,59 @@ export class CityTraffic {
     ?Math.atan((heightOn(segment,move(pt,a.heading,1))-heightOn(segment,move(pt,a.heading,-1)))/2):0
    const sin=Math.sin(pitch),cos=Math.cos(pitch)
    const local=(dx:number,dz:number)=>({x:x+dx*Math.cos(ang)+dz*Math.sin(ang),z:z-dx*Math.sin(ang)+dz*Math.cos(ang)})
-   const add=(n:string,dx:number,y:number,dz:number,rx=0,rz=0,c?:number)=>{const v=local(dx,dz*cos+y*sin);place(n,v.x,y*cos-dz*sin+lift,v.z,ang,rx+pitch,rz,c)}
+   const stature=a.kind==='pedestrian'?.91+(a.id*17%19)*.01:1
+   const add=(n:string,dx:number,y:number,dz:number,rx=0,rz=0,c?:number,sx=1,sy=1,sz=1)=>{
+    y*=stature
+    const v=local(dx,dz*cos+y*sin)
+    place(n,v.x,y*cos-dz*sin+lift,v.z,ang,rx+pitch,rz,c,sx,sy*stature,sz)
+   }
    place('shadow',x,.028+lift,z,ang,pitch-Math.PI/2,0,undefined,a.kind==='pedestrian'?.95:a.kind==='tram'?3.6:2.7,a.kind==='pedestrian'?1:a.kind==='tram'?13.2:5.5)
    if(a.kind==='pedestrian'){
     const stumble=a.impact>0?Math.sin(Math.min(1,a.impact/3.5)*Math.PI)*.46:0
     const stride=Math.sin(a.phase)*Math.min(.46,a.speed*.35)
-    const skin=[0xd8a17b,0xab7656,0xc58f6b,0x8f573c,0xe8bf9e,0x81543d][a.style],pants=[0x263641,0x4c535b,0x273747,0x655f54,0x38404b,0x254058][a.style]
-    const shirt=palette[a.style],bob=Math.abs(Math.sin(a.phase))*.035
-    add('body',0,1.13-stumble+bob,0,stumble,0,shirt);add('hips',0,.80-stumble*.5,0,0,0,pants);add('head',0,1.60-stumble+bob,-.015,stumble,0,skin);add('hair',0,1.64-stumble+bob,0,stumble)
+    const skin=[0xd8a17b,0xab7656,0xc58f6b,0x8f573c,0xe8bf9e,0x81543d][(a.style+a.id)%6],pants=[0x263641,0x4c535b,0x273747,0x655f54,0x38404b,0x254058][(a.style+Math.floor(a.id/3))%6]
+    const shirt=palette[a.style+6*(a.id%2)],bob=Math.abs(Math.sin(a.phase))*.035*Math.min(1,a.speed)
+    add('body',0,1.13-stumble+bob,0,stumble,0,shirt);add('hips',0,.80-stumble*.5,0,0,0,pants);add('head',0,1.60-stumble+bob,-.015,stumble,0,skin);
+    const hair=[0x221e21,0x573728,0xb98c51,0x342621,0x8e8580][a.id%5]
+    const top=1.60-stumble+bob
+    add('hair',0,top+.04,0,stumble,0,hair)
+    if(metres<38){
+     const cap=a.id%4===0
+     if(cap){
+      add('hair',0,top+.068,0,stumble,0,pants)
+      add('trim',0,top+.08,-.15,stumble,0,pants,.23,.025,.15)
+     }else if(a.id%3===0)add('detail',0,top-.07,.115,stumble,0,hair,.29,.35,.13)
+     add('trim',0,top-.155,0,stumble,0,skin,.135,.13,.13)
+     for(const side of [-1,1]){
+      add('detail',side*.053,top,-.143,0,0,0x282129,.025,.029,.019)
+      if(a.id%5===2)add('detail',side*.147,top,.01,0,0,0x25282d,.062,.12,.10)
+     }
+     add('trim',0,top-.26,-.015,0,0,a.id%2?0xe8dcca:pants,.29,.06,.30)
+     if(a.id%7===0)add('trim',0,1.03-stumble+bob,0,0,0,shirt,.39,.53,.33)
+     if(a.id%6===2)add('trim',.28,.68,.01,0,0,0xc49864,.14,.31,.32)
+    }
+    // Dogs trot next to their walker. The lead runs from collar to hand.
+    if(a.id%10===1&&metres<55&&!segment.bridge){
+     const fur=[0xb77640,0x45352c,0xe2be87][a.id%3]
+     const gait=Math.sin(a.phase*1.65)*Math.min(1,a.speed)
+     const x=.56,y=.37+.025*Math.abs(gait),z=-.59
+     add('detail',x,y,z,0,0,fur,.24,.28,.59)
+     add('detail',x,y+.14,z-.24,0,0,fur,.235,.24,.24)
+     add('detail',x,y+.11,z-.355,0,0,0xe8d5af,.14,.105,.16)
+     add('detail',x,y+.12,z-.43,0,0,0x221d1a,.07,.057,.044)
+     add('trim',x,y+.06,z-.19,0,0,0xb0372a,.235,.062,.18)
+     add('trim',x,y+.12,z+.29,.69,.46*Math.sin(a.phase),fur,.048,.30,.05)
+     for(const side of [-1,1]){
+      add('detail',x+side*.107,y+.14,z-.21,-.35,0,0x473428,.075,.19,.12)
+      for(const pair of [-1,1])add('trim',x+side*.071,.169,z+pair*.174,gait*side*pair*.47,0,fur,.067,.29,.076)
+     }
+     const dz=.40-Math.sin(a.phase)*Math.min(1,a.speed)*.21,dy=.77-y
+     add('trim',.4,.83-dy/2,-.4+dz/2,Math.atan2(dz,dy),Math.atan2(.32,Math.hypot(dy,dz)),0x493a30,.016,Math.hypot(.32,dy,dz),.016)
+    }
+
     if(metres<75&&a.style%3===0)add('bag',0,1.15-stumble,.18,stumble,0,0x6e6654)
     for(const side of [-1,1]){
-     const swing=Math.sin(a.phase)*side
+     const swing=Math.sin(a.phase)*side*Math.min(1,a.speed)
      add('leg',side*.10,.42,swing*.15,stride*side,0,pants)
      if(metres<90)add('shoe',side*.10,.07+Math.max(0,swing)*.06,-.04+swing*.17,0,0,a.style%2?0x252c32:0xe0ded3)
      add('arm',side*.24,1.10,-swing*.13,-stride*side,0,shirt)
