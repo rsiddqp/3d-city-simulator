@@ -27,12 +27,13 @@ import {frameWork} from './frame-work'
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 let map: maplibregl.Map
 let avatar: AvatarLayer
-let position: Location = {...START}, cameraHeading = START_HEADING, playerHeading = START_HEADING, walked = 0
+const stationStart=new URLSearchParams(location.search).get('start')==='flinders'
+let position: Location = stationStart?{lng:144.96769,lat:-37.81726}:{...START}, cameraHeading = stationStart?217:START_HEADING, playerHeading = cameraHeading, walked = 0
 let surface=ground
 let decks:StreetSegment[]=[]
 let roads:StreetSegment[]=[],car:VehicleState|undefined,driving=false,driven=0,lastImpact=0
 let skating=false,skated=0,skate:SkateState|undefined,pendingSkate=false
-let ready = false, overview = false, wideView = true, wiki = starterPlaces(START)
+let ready = false, overview = false, wideView = true, wiki = starterPlaces(position)
 let navigation: NavigationMap | undefined
 let target: Landmark | undefined
 let allPlaces:Place[]=[],mappedPlaces:Place[]=[],businessPlaces:Place[]=[]
@@ -145,7 +146,7 @@ function placeFrontage(p:Place){
  return anchor
 }
 let lastStreetLabels=0
-let trail:Location[]=[{...START}]
+let trail:Location[]=[{...position}]
 let wikiAt: Location | undefined, lastWiki = 0, loadingWiki = false, activeWiki: AbortController | undefined
 let lastHud = 0,lastLiveHud=0,lastMiniHud=0, lastBuildings = 0, buildings: MapGeoJSONFeature[] = []
 let worldData:WorldData={buildings:[],transport:[],water:[],parks:[]}
@@ -155,7 +156,7 @@ let dataCenter:Location|undefined,lastGeoQuery=0,lastDriveMap=0,lastVehicleHud=0
 type Footprint={poly:number[][][];minX:number;maxX:number;minY:number;maxY:number}
 let footprintCells=new Map<string,Footprint[]>()
 const cell=(n:number)=>Math.floor(n*1000)
-let walkSpeed=0,walkDirection=START_HEADING
+let walkSpeed=0,walkDirection=playerHeading
 let lastFrame = performance.now(), toastTimer: number | undefined
 let bike:Bike|undefined
 const dial=bindDial($('bike-dial'))
@@ -926,7 +927,7 @@ async function initialize() {
   try {
     map=new maplibregl.Map({
       container:'map',style,
-      center:START,zoom:roadZoom(),pitch:0,maxPitch:80,maxZoom:23,bearing:0,
+      center:position,zoom:roadZoom(),pitch:0,maxPitch:80,maxZoom:23,bearing:0,
       maxTileCacheZoomLevels:8,fadeDuration:180,
       maxBounds:[[BOUNDS.minLng,BOUNDS.minLat],[BOUNDS.maxLng,BOUNDS.maxLat]],
       dragPan:false,dragRotate:false,scrollZoom:false,touchZoomRotate:false,doubleClickZoom:false,boxZoom:false,keyboard:false,

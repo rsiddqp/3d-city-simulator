@@ -124,3 +124,11 @@ Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright
 The bike uses speed-dependent steering, a damped lean and a more upright head camera. Braking and cornering share a grip limit. Rain reduces traction, while mapped grass and bluestone add rolling resistance and handlebar vibration. Bridge decks override the ground beneath them.
 
 Ride straight ahead from the Flagstaff Gardens spawn to scatter the pigeons. Daytime flocks include cockatoos above the gardens and gulls around Docklands and the Yarra. Their locations and movements are simulated.
+
+### Flinders Street and Federation Square scan
+
+[Start facing the station](https://rsiddqp.github.io/3d-city-simulator/?start=flinders) or [compare the measured buildings](https://rsiddqp.github.io/3d-city-simulator/?start=flinders&photo=off). Normal starts stay at Flagstaff Gardens. The 3D view requests five files only when these landmarks enter the local scene. It keeps the measured buildings until all pieces load and retries after a failed download. Road surfaces, collisions and place labels still use the simulator's map data.
+
+The adapted mesh is © City of Melbourne, [3D Textured Mesh (Photomesh) 2020](https://data.melbourne.vic.gov.au/explore/assets/city-of-melbourne-3d-textured-mesh-photomesh-2020/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Tiles C4-28, C4-29, C4-34 and C4-35 were cropped to the station frontage and roof (804817) and two Federation Square structures (816815 and 812338), aligned to local ground, simplified, repacked into texture atlases and compressed with Meshopt. Shadows are baked into the imagery. The survey has gaps near canopies and entrances, and provides no playable interiors.
+
+To regenerate the five GLBs from the original OBJ archives, run `bash scripts/photomesh/rebuild.sh` from the repository root on Linux with g++, curl, unzip, npm and Python 3 with NumPy, Shapely 2, pyproj and Pillow. Allow several GB of temporary space. The crop and elevation adjustments are specific to this precinct. The normal Pages build uses the checked-in GLBs and needs no Python mesh tooling.
