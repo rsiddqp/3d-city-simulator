@@ -1,3 +1,4 @@
+import {stepLift} from './precinct-steps'
 import {mountBike,ride,bindDial,type Bike} from './bike'
 import {localTip} from './conversation'
 import {ground,sampleSurface,overhead} from './elevation'
@@ -27,8 +28,9 @@ import {frameWork} from './frame-work'
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 let map: maplibregl.Map
 let avatar: AvatarLayer
-const stationStart=new URLSearchParams(location.search).get('start')==='flinders'
-let position: Location = stationStart?{lng:144.96769,lat:-37.81726}:{...START}, cameraHeading = stationStart?217:START_HEADING, playerHeading = cameraHeading, walked = 0
+const startPoint=new URLSearchParams(location.search).get("start")
+const stationStart=startPoint==="flinders",squareStart=startPoint==="federation"
+let position: Location = stationStart?{lng:144.96769,lat:-37.81726}:squareStart?{lng:144.96825,lat:-37.818084}:{...START}, cameraHeading = stationStart?217:squareStart?70:START_HEADING, playerHeading = cameraHeading, walked = 0
 let surface=ground
 let decks:StreetSegment[]=[]
 let roads:StreetSegment[]=[],car:VehicleState|undefined,driving=false,driven=0,lastImpact=0
@@ -231,7 +233,8 @@ function footBlocked(p:Location){
 }
 function applyFloor(){
  surface=streetFloor(position,playerHeading,driving)??surface
- avatar.setFloor(surface.height,surface.grade,overhead(decks,position,surface.height),skate?.height??0)
+ const lift=cityDetail&&!surface.deck?stepLift(position):0
+ avatar.setFloor(surface.height+lift,surface.grade,overhead(decks,position,surface.height),skate?.height??0)
 }
 function driveBlocked(p:Location){
   return blockAt(p,true)

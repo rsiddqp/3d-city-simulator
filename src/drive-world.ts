@@ -1,3 +1,5 @@
+import {precinctOrigin} from './precinct-steps'
+import {entrance,pinwheel,precinct,squareSigns,setts,glazing} from './precinct'
 import {deckHeight} from './elevation'
 import {features,parks} from './skating'
 import {laneIndex} from './driving'
@@ -68,33 +70,6 @@ function heritageTexture(kind:'station'|'cathedral'|'heritage',ground=false){
   ctx.strokeStyle=cathedral?'#887957':'#ddcc9d';ctx.lineWidth=6;for(const x of [92,128,164]){ctx.beginPath();ctx.moveTo(x,top);ctx.lineTo(x,bottom);ctx.stroke()}ctx.fillStyle=trim;ctx.fillRect(inset+6,top+103,w-12,7);ctx.restore()
   ctx.fillStyle=trim;ctx.fillRect(0,0,256,13);ctx.fillRect(0,244,256,12);ctx.fillRect(inset-8,bottom,w+16,7)
   if(!cathedral){ctx.fillRect(10,13,13,231);ctx.fillRect(233,13,13,231);ctx.fillStyle='#917650';ctx.fillRect(0,19,256,3)}
- })
-}
-function stationEntranceTexture(){
- return texture(512,ctx=>{
-  ctx.fillStyle='#d6b777';ctx.fillRect(0,0,512,512)
-  ctx.strokeStyle='#efdfb4';ctx.lineWidth=18;ctx.strokeRect(14,14,484,484)
-  ctx.fillStyle='#4a514a';ctx.fillRect(28,36,456,98)
-  ctx.font='bold 34px Georgia';ctx.textAlign='center';ctx.fillStyle='#ffedc6';ctx.fillText('FLINDERS STREET',256,77);ctx.font='bold 30px Georgia';ctx.fillText('STATION',256,112)
-  ctx.fillStyle='#5a5140';ctx.beginPath();ctx.moveTo(35,497);ctx.lineTo(35,275);ctx.quadraticCurveTo(35,155,256,155);ctx.quadraticCurveTo(477,155,477,275);ctx.lineTo(477,497);ctx.fill()
-  ctx.fillStyle='#3a4646';ctx.fillRect(50,342,412,155)
-  for(let i=0;i<7;i++){const x=65+i*64,y=295-Math.sin(i/6*Math.PI)*28
-   ctx.beginPath();ctx.arc(x,y,29,0,Math.PI*2);ctx.fillStyle='#554b3c';ctx.fill();ctx.beginPath();ctx.arc(x,y,24,0,Math.PI*2);ctx.fillStyle='#f5e9cc';ctx.fill()
-   ctx.strokeStyle='#382e22';ctx.lineWidth=2.4;for(let j=0;j<12;j++){const a=j*Math.PI/6;ctx.beginPath();ctx.moveTo(x+Math.sin(a)*19,y+Math.cos(a)*19);ctx.lineTo(x+Math.sin(a)*22,y+Math.cos(a)*22);ctx.stroke()}
-   ctx.lineWidth=3.1;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+Math.sin(i*1.4)*14,y-Math.cos(i*1.4)*14);ctx.moveTo(x,y);ctx.lineTo(x+Math.sin(i*.8+2)*19,y-Math.cos(i*.8+2)*19);ctx.stroke()
-  }
-  ctx.fillStyle='#8b806c';for(let x=60;x<470;x+=102)ctx.fillRect(x,350,5,150)
- })
-}
-function fedTexture(){
- return texture(256,ctx=>{
-  const colors=['#bdab8f','#e1d2b8','#797b77','#9aa1a1','#546b7a','#bda48b','#5b6262','#c3c7c5']
-  const n=4,w=64
-  for(let y=0;y<n;y++)for(let x=0;x<n;x++){
-   ctx.fillStyle=colors[Math.floor(noise(x+y*7+55)*colors.length)];ctx.beginPath();ctx.moveTo(x*w,y*w);ctx.lineTo((x+1)*w,y*w);ctx.lineTo(x*w+w*.28,(y+1)*w);ctx.closePath();ctx.fill();ctx.strokeStyle='#494d4b';ctx.lineWidth=.8;ctx.stroke()
-   ctx.fillStyle=colors[Math.floor(noise(x+y*7+90)*colors.length)];ctx.beginPath();ctx.moveTo((x+1)*w,y*w);ctx.lineTo((x+1)*w,(y+1)*w);ctx.lineTo(x*w+w*.28,(y+1)*w);ctx.closePath();ctx.fill();ctx.stroke()
-   ctx.fillStyle=colors[Math.floor(noise(x+y*7+120)*colors.length)];ctx.beginPath();ctx.moveTo(x*w,y*w);ctx.lineTo(x*w+w*.28,(y+1)*w);ctx.lineTo(x*w,(y+1)*w);ctx.closePath();ctx.fill();ctx.stroke()
-  }
  })
 }
 function paving(){
@@ -244,39 +219,7 @@ function segmentNear(a:THREE.Vector3,c:THREE.Vector3,r:number){
 }
 /** Batched, georeferenced world for an actual perspective game camera.
  * All geometry is created in metres around a stable geographic origin. */
-const precinctOrigin={lng:144.9671,lat:-37.8183}
-const surveyedStructures=new Set([804817,816815,812338])
 export class DriveWorld{
- private scan?:THREE.Group
- private fallback?:THREE.Group
- private loading=false
- private retryAt=0
- private night=0
- private readonly useScan=new URLSearchParams(location.search).get('photo')!=='off'
-
- private syncPrecinct(){
-  if(this.fallback)this.fallback.visible=!this.scan
-  if(this.scan){
-   this.scan.visible=!!this.fallback
-   this.scan.traverse(m=>{
-    if(m instanceof THREE.Mesh)m.material.color.setRGB(1-.78*this.night,1-.8*this.night,1-.74*this.night)
-   })
-  }
-  const viewport=document.getElementById('drive-viewport')
-  if(viewport)viewport.dataset.photomesh=this.scan?.visible?'ready':'fallback'
- }
- private streamPrecinct(){
-  if(!this.useScan||!this.fallback||this.scan||this.loading||performance.now()<this.retryAt)return
-  this.loading=true
-  import('./photomesh').then(module=>module.loadPrecinct()).then(group=>{
-   this.scan=group
-   this.group.add(group)
-   this.syncPrecinct()
-  }).catch(error=>{
-   this.retryAt=performance.now()+60000
-   console.warn('City scan unavailable, retaining measured buildings',error)
-  }).finally(()=>{this.loading=false})
- }
  readonly group=new THREE.Group()
  private terrain=new THREE.Group()
  private anchor?:Location
@@ -288,8 +231,16 @@ export class DriveWorld{
  private ground:THREE.Mesh
  constructor(){
   const flat=(color:number,map?:THREE.Texture)=>new THREE.MeshStandardMaterial({color,roughness:.93,vertexColors:true,side:THREE.DoubleSide,...(map?{map}:{})})
+  const signs=texture(512,squareSigns)
+  const sign=(index:number)=>{
+   const map=signs.clone()
+   map.repeat.set(1,164/512);map.offset.y=1-(index*170+167)/512
+   return new THREE.MeshBasicMaterial({map,side:THREE.DoubleSide})
+  }
   this.materials={
-   old:flat(0xffffff,facadeTexture(false)),modern:flat(0xffffff,facadeTexture(true)),station:flat(0xffffff,heritageTexture('station')),stationGround:flat(0xffffff,heritageTexture('station',true)),stationEntrance:flat(0xffffff,stationEntranceTexture()),cathedral:flat(0xffffff,heritageTexture('cathedral')),heritage:flat(0xffffff,heritageTexture('heritage')),federation:flat(0xffffff,fedTexture()),copper:flat(0x507e72),slate:flat(0x5a666c),sandstone:flat(0xc2ae8d),roof:flat(0xffffff,stipple('#b4b1a8',183)),
+   trim:flat(0xffffff),display:sign(0),acmi:sign(1),metro:sign(2),
+   plaza:flat(0xffffff,texture(512,setts)),glass:flat(0xffffff,texture(256,glazing)),
+   old:flat(0xffffff,facadeTexture(false)),modern:flat(0xffffff,facadeTexture(true)),station:flat(0xffffff,heritageTexture('station')),stationGround:flat(0xffffff,heritageTexture('station',true)),stationEntrance:flat(0xffffff,texture(1024,entrance)),cathedral:flat(0xffffff,heritageTexture('cathedral')),heritage:flat(0xffffff,heritageTexture('heritage')),federation:flat(0xffffff,texture(512,pinwheel)),copper:flat(0x507e72),slate:flat(0x5a666c),sandstone:flat(0xc2ae8d),roof:flat(0xffffff,stipple('#b4b1a8',183)),
    sidewalk:flat(0xffffff,paving()),bluestone:flat(0xffffff,stipple('#858888',73)),median:flat(0xffffff,stipple('#9b9d90',45)),storey:flat(0xffffff,groundFloor()),curb:flat(0xc1bfb8),road:flat(0xffffff,stipple('#55595c',67)),path:flat(0xffffff,stipple('#a8a398',81)),
    paint:flat(0xe7e5da),rail:flat(0x414c53),wire:flat(0x4b5658),grass:flat(0xffffff,stipple('#77926a',123)),water:new THREE.MeshStandardMaterial({color:0x6b9ba6,roughness:.38,metalness:.05,side:THREE.DoubleSide,map:texture(128,ctx=>{ctx.fillStyle='#406d7c';ctx.fillRect(0,0,128,128);for(let i=0;i<380;i++){ctx.strokeStyle=noise(i)>.72?'#bad8d933':'#244c5c40';ctx.lineWidth=.6+noise(i+400);const x=noise(i+22)*128,y=noise(i+83)*128;ctx.beginPath();ctx.moveTo(x,y);ctx.quadraticCurveTo(x+6,y-1.4,x+12+noise(i+91)*17,y+.5);ctx.stroke()}})}),
    southernGlass:flat(0xffffff,facadeTexture(true)),southernRoof:flat(0xc8d6dc),pier:flat(0xffffff,stipple('#897b68',212)),
@@ -314,11 +265,12 @@ export class DriveWorld{
   this.group.add(this.ground,this.terrain,this.landmarks.group)
  }
  setEnvironment(night:number,rain:number){
-  if(this.night!==night){this.night=night;if(this.scan)this.syncPrecinct()}
   for(const key of ['old','modern','station','stationGround','cathedral','heritage','storey','southernGlass']){
    const m=this.materials[key] as THREE.MeshStandardMaterial
    m.emissiveIntensity=night*(key==='storey'?1.1:key==='cathedral'?.47:key==='southernGlass'?.85:.55)
   }
+  const entry=this.materials.stationEntrance as THREE.MeshStandardMaterial
+  entry.emissiveMap=entry.map;entry.emissive.set(0xffda93);entry.emissiveIntensity=.52*night
   this.landmarks.setNight(night);
   for(const key of ['road','sidewalk','bluestone','path']){
    const m=this.materials[key] as THREE.MeshStandardMaterial
@@ -352,9 +304,10 @@ export class DriveWorld{
  }
  private *build(data:WorldData,position:Location):Generator<void,void,void>{
   const radius=570
-  const makeBatches=()=>Object.fromEntries(Object.keys(this.materials).map(k=>[k,batch()])) as Record<string,Batch>
-  const batches=makeBatches(),originals=makeBatches()
+  const batches=Object.fromEntries(Object.keys(this.materials).map(k=>[k,batch()])) as Record<string,Batch>
   const seen=new Set<string>()
+  const centre=local(position,precinctOrigin)
+  let station=false,square=false
   for(const f of data.buildings){
    yield
    if(f.properties?.hide_3d===true)continue
@@ -362,17 +315,16 @@ export class DriveWorld{
    // 2023 inventory. Preserve overhead clearance in the flat driving scene.
    const structure=f.properties?.structure_id
    if(structure===811161)continue
-   const target=surveyedStructures.has(structure)?originals:batches
    const measured=!!f.properties?.measured,h=Math.max(measured?.35:3,Math.min(350,Number(f.properties?.render_height)||8)),base=Math.max(structure===817439?6:0,Math.min(h-.1,Number(f.properties?.render_min_height)||0)),landmark=String(f.properties?.landmark||'')
    for(const poly of polygons(f)){
     const rings=poly.map(r=>converted(r,position)).filter(r=>r.length>=3)
     if(!rings.length||!polyNear(rings[0],radius))continue
     const key=poly[0].map(c=>c.map(x=>x.toFixed(6)).join(',')).sort().join('|')+':'+h
     if(seen.has(key))continue;seen.add(key)
-    // The aerial crop leaves out the track bed beneath the platform roofs.
-    if(structure===804817&&base===0)polygonSurface(batches.slate,rings,.015,white)
+    if(structure===804817)station=true
+    if(structure===805928)square=true
     const seed=Number(poly[0][0][0])*1094+Number(poly[0][0][1])*831
-    const modern=h>30||noise(seed)>.82,wall=target[landmark&&target[landmark]?landmark:modern?'modern':'old']
+    const modern=h>30||noise(seed)>.82,wall=batches[landmark&&batches[landmark]?landmark:modern?'modern':'old']
     const shade=noise(seed+2),color=new THREE.Color(modern?0xdde6e8:shade>.5?0xe5dcd0:0xd4cbc2).multiplyScalar(.87+shade*.18)
     const roofColor=new THREE.Color(modern?0xb8bbbf:0xa79b8d)
     let top=h
@@ -395,52 +347,88 @@ export class DriveWorld{
      const emit=(a:THREE.Vector2,b:THREE.Vector2,c:THREE.Vector2,depth=0)=>{
       const ab=a.distanceToSquared(b),bc=b.distanceToSquared(c),ca=c.distanceToSquared(a)
       if(depth<12&&Math.max(ab,bc,ca)>64){if(ab>=bc&&ab>=ca){const m=a.clone().lerp(b,.5);emit(a,m,c,depth+1);emit(m,b,c,depth+1)}else if(bc>=ca){const m=b.clone().lerp(c,.5);emit(a,b,m,depth+1);emit(a,m,c,depth+1)}else{const m=c.clone().lerp(a,.5);emit(a,b,m,depth+1);emit(m,b,c,depth+1)}return}
-      for(const q of [a,c,b])vertex(target.southernRoof,new THREE.Vector3(q.x,roofHeight(q),q.y),q.x/8,q.y/8,white)
+      for(const q of [a,c,b])vertex(batches.southernRoof,new THREE.Vector3(q.x,roofHeight(q),q.y),q.x/8,q.y/8,white)
      }
      for(const tri of THREE.ShapeUtils.triangulateShape(rings[0],rings.slice(1)))emit(points[tri[0]],points[tri[1]],points[tri[2]])
     }else if(stationDome){
-     // The Edwardian entrance dome is a curved copper surface above its measured drum.
-     top=base+Math.min(3,(h-base)*.23)
-     const r=extent*.88,capHeight=h-top
-     for(let row=0;row<12;row++)for(let col=0;col<32;col++){
-      const v=(i:number,j:number)=>{const t=i/12,a=j/32*Math.PI*2,rr=r*Math.cos(t*Math.PI*.5);return new THREE.Vector3(center.x+Math.cos(a)*rr,top+capHeight*Math.sin(t*Math.PI*.5),center.y+Math.sin(a)*rr)}
-      quad(target.copper,v(row,col),v(row,col+1),v(row+1,col+1),v(row+1,col),new THREE.Color(col%4===0?0xc8d2bb:0xffffff))
+     // A ribbed copper dome, shoulder cornice, lantern and finial within the measured height.
+     top=base+2.3
+     const profile=[[8.2,top],[8.6,top+.32],[8.6,top+.68],[8.1,top+.82],[8,27.8],[7.6,29.7],[6.8,31.5],[5.6,33],[4,34.25],[1.6,35.35],[1.7,35.65],[1.25,35.9],[1.25,37.5],[1.53,37.7],[1.2,38.2],[.22,39],[0,h]]
+     for(let i=1;i<profile.length;i++)for(let k=0;k<64;k++){
+      const v=(j:number,n:number)=>{
+       const [r,y]=profile[j],a=n*Math.PI/32,rib=n%4===0&&j>2&&j<10?.16:0
+       return new THREE.Vector3(center.x+(r+rib)*Math.cos(a),y,center.y+(r+rib)*Math.sin(a))
+      }
+      quad(batches.copper,v(i-1,k),v(i-1,k+1),v(i,k+1),v(i,k),new THREE.Color(i===12?0x60747a:k%4===0?0xc8d1b5:0xffffff))
+     }
+    }else if(stationRoof&&h>=29&&Math.abs(center.x-centre.x)<24){
+     top=base+1
+     polygonSurface(batches.slate,rings,top,white)
+     const radius=Math.min(3.05,extent*.65)
+     const profile=[[radius,top],[radius,top+.6],[radius*.91,top+1.5],[radius*.6,h-2.1],[.5,h-1.5],[.5,h-.75],[0,h]]
+     for(let j=1;j<profile.length;j++)for(let i=0;i<24;i++){
+      const v=(k:number,n:number)=>new THREE.Vector3(center.x+Math.cos(n*Math.PI/12)*profile[k][0],profile[k][1],center.y+Math.sin(n*Math.PI/12)*profile[k][0])
+      quad(batches.copper,v(j-1,i),v(j-1,i+1),v(j,i+1),v(j,i),new THREE.Color(i%4?0xffffff:0xa4b9ac))
      }
     }else if(cathedralSpire||stationRoof){
      top=base+Math.min(cathedralSpire?4:1.6,(h-base)*.26)
      for(let i=0;i<outer.length;i++){
       const a=outer[i],b=outer[(i+1)%outer.length],peak=new THREE.Vector3(center.x,h,center.y)
-      for(const v of [new THREE.Vector3(a.x,top,a.y),new THREE.Vector3(b.x,top,b.y),peak])vertex(target[cathedralSpire?'sandstone':'slate'],v,0,0,white)
+      for(const v of [new THREE.Vector3(a.x,top,a.y),new THREE.Vector3(b.x,top,b.y),peak])vertex(batches[cathedralSpire?'sandstone':'slate'],v,0,0,white)
      }
-    }else polygonSurface(target[landmark==='station'?'slate':landmark==='cathedral'?'sandstone':'roof'],rings,h,roofColor,8)
+    }else polygonSurface(batches[landmark==='station'?'slate':landmark==='cathedral'?'sandstone':'roof'],rings,h,roofColor,8)
     for(const ring of rings){
      for(let i=0;i<ring.length;i++){
       const a=ring[i],c=ring[(i+1)%ring.length],len=a.distanceTo(c);if(len<.1)continue
       const v=(p:THREE.Vector2,y:number)=>new THREE.Vector3(p.x,y,p.y)
       if(southern){
        const n=Math.max(1,Math.ceil(len/5))
-       for(let j=0;j<n;j++){const q=a.clone().lerp(c,j/n),r=a.clone().lerp(c,(j+1)/n);quad(target.southernGlass,v(q,base),v(r,base),v(r,roofHeight(r)),v(q,roofHeight(q)),white,Math.max(1,Math.round(q.distanceTo(r)/3)),5)}
+       for(let j=0;j<n;j++){const q=a.clone().lerp(c,j/n),r=a.clone().lerp(c,(j+1)/n);quad(batches.southernGlass,v(q,base),v(r,base),v(r,roofHeight(r)),v(q,roofHeight(q)),white,Math.max(1,Math.round(q.distanceTo(r)/3)),5)}
+       continue
+      }
+      if(landmark==='federation'){
+       const bottom=base<1?-.16:base
+       const sill=bottom<0?Math.min(3.65,top):bottom
+       if(sill>bottom)quad(batches.glass,v(a,bottom),v(c,bottom),v(c,sill),v(a,sill),white,len/4,1)
+       if(top>sill){
+        const glass=structure===814434||structure===816815||structure===805929||structure===806667
+        quad(glass?batches.glass:batches.federation,v(a,sill),v(c,sill),v(c,top),v(a,top),white,len/(glass?5:10),(top-sill)/(glass?5:10))
+        if(len>3){
+         const normal=THREE.ShapeUtils.isClockWise(ring)?1:-1
+         const edge=(t:number,y:number,d:number)=>new THREE.Vector3(a.x+(c.x-a.x)*t-(c.y-a.y)*d*normal/len,y,a.y+(c.y-a.y)*t+(c.x-a.x)*d*normal/len)
+         const n=Math.ceil(len/5)
+         for(let j=0;j<n;j++){
+          const l=j/n,r=(j+1)/n
+          const low=j%2?top:sill,high=j%2?sill:top
+          quad(batches.trim,edge(l,low,.07),edge(r,high,.07),edge(r,high+.115,.07),edge(l,low+.115,.07),new THREE.Color(glass?0xd1d3cb:0x596166))
+         }
+         quad(batches.trim,edge(0,sill,.08),edge(1,sill,.08),edge(1,sill+.16,.08),edge(0,sill+.16,.08),new THREE.Color(0x323d42))
+        }
+       }
        continue
       }
       const first=base<.5&&top>5?3.3:base
-      if(first>base)quad(target[landmark==='station'?'stationGround':landmark==='cathedral'?'cathedral':landmark==='federation'?'federation':'storey'],v(a,base),v(c,base),v(c,first),v(a,first),color,Math.max(1,Math.round(len/3.8)),1)
+      if(first>base)quad(batches[landmark==='station'?'stationGround':landmark==='cathedral'?'cathedral':'storey'],v(a,base),v(c,base),v(c,first),v(a,first),color,Math.max(1,Math.round(len/3.8)),1)
       if(top>first+.02)quad(wall,v(a,first),v(c,first),v(c,top),v(a,top),landmark?white:color,Math.max(1,Math.round(len/(landmark==='station'?4.2:landmark==='cathedral'?5:modern?2.6:3.05))),Math.max(1,Math.round((top-first)/(landmark==='cathedral'?8:landmark==='station'?4.6:3.35))))
-      if(landmark==='station'&&base>5.8&&base<7&&h>10.5&&h<12&&len>8&&len<14){
-       const entry=local(position,{lng:144.967142,lat:-37.817830}),mid=a.clone().add(c).multiplyScalar(.5)
-       if(Math.hypot(mid.x-entry.x,mid.y-entry.z)<10){
-        const outward=mid.clone().sub(new THREE.Vector2(entry.x,entry.z)).normalize(),normal=new THREE.Vector2(-(c.y-a.y),c.x-a.x)
-        const a0=a.clone().lerp(c,.06).addScaledVector(outward,.065),b0=c.clone().lerp(a,.06).addScaledVector(outward,.065)
-        const left=normal.dot(outward)>0?a0:b0,right=normal.dot(outward)>0?b0:a0
-        quad(target.stationEntrance,v(left,base+.15),v(right,base+.15),v(right,top-.15),v(left,top-.15))
-       }
-      }
       // Low-frequency baked grounding shadow, not a real-time shadow-map pass.
       if(base<1&&Math.hypot(a.x,a.y)<240&&h<130){
        const shift=Math.min(52,h*.58),dx=shift*.78,dz=shift*.63
-       quad(target.shadow,v(a,-.050),v(c,-.05),new THREE.Vector3(c.x+dx,-.05,c.y+dz),new THREE.Vector3(a.x+dx,-.05,a.y+dz))
+       quad(batches.shadow,v(a,-.050),v(c,-.05),new THREE.Vector3(c.x+dx,-.05,c.y+dz),new THREE.Vector3(a.x+dx,-.05,a.y+dz))
       }
      }
     }
+   }
+  }
+  precinct(centre,(key,a,b,c,d,color)=>quad(batches[key],a,b,c,d,color),station,square)
+  if(square){
+   const outline=[[57,-61],[94,-71],[126,-83],[141,-55],[183,-66],[197,-24],[163,-11],[167,9],[130,16],[111,-3],[76,10],[58,-35]]
+   const pavingRing=outline.map(([x,z])=>new THREE.Vector2(centre.x+x,centre.z+z))
+   const uv=batches.plaza.uv
+   polygonSurface(batches.plaza,[pavingRing],-.014,white,5.5)
+   // Stable coordinates keep the paving fixed during terrain rebakes.
+   for(let i=0;i<uv.length;i+=2){
+    const x=uv[i]-centre.x/5.5,z=uv[i+1]-centre.z/5.5
+    uv[i]=x*.94-z*.342;uv[i+1]=x*.342+z*.94
    }
   }
   const surfaces=function*(list:MapGeoJSONFeature[],b:Batch,y:number):Generator<void,void,void>{
@@ -546,29 +534,14 @@ export class DriveWorld{
   let committed=false
   try{
    for(const [key,b] of Object.entries(batches)){yield;const mesh=materialMesh(b,this.materials[key]);if(mesh){if(key==='shadow')mesh.renderOrder=2;next.add(mesh)}}
-   // Keep the measured replacements separate so a partial download can never
-   // leave a hole or require a second city rebuild.
-   const fallback=new THREE.Group()
-   for(const [key,b] of Object.entries(originals)){
-    if(!b.positions.length)continue
-    yield
-    const mesh=materialMesh(b,this.materials[key])
-    if(mesh)fallback.add(mesh)
-   }
-   if(fallback.children.length)next.add(fallback)
    if(next.children.length===1&&!plazas.children.length)return
   this.group.remove(this.terrain);this.terrain.traverse(o=>{if(o instanceof THREE.Mesh)o.geometry.dispose()});this.terrain=next;this.group.add(next)
-  this.fallback=fallback.children.length?fallback:undefined
-  this.syncPrecinct()
-  this.streamPrecinct()
   this.builtSpans=new Map(roads.filter(r=>r.bridge).map(r=>[r.key,r]))
   this.anchor={...position};this.lastBuild=performance.now();this.requested=undefined;committed=true
   }finally{if(!committed)next.traverse(o=>{if(o instanceof THREE.Mesh)o.geometry.dispose()})}
  }
  update(position:Location){
   this.landmarks.update(position)
-  if(this.scan?.visible)this.scan.position.copy(local(position,precinctOrigin))
-  if(this.retryAt&&!this.scan)this.streamPrecinct()
   const water=(this.materials.water as THREE.MeshStandardMaterial).map;if(water){const t=performance.now()*.000006;water.offset.set(t%1,(t*.67)%1)}
   if(this.anchor){const v=local(position,this.anchor);this.terrain.position.set(v.x,0,v.z);this.ground.position.set(v.x,-.21,v.z)}
  }
