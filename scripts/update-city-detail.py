@@ -4,7 +4,7 @@ plus Victoria DTP's operational signal inventory. Coordinates are quantised
 to 0.1m and simplified for a lightweight browser snapshot. No live signals.
 """
 import csv, gzip, json, math, pathlib, urllib.parse, urllib.request, sys
-B=(144.953,-37.825,144.982,-37.804)
+B=(144.953,-37.825,144.982,-37.797)
 origin=(144.95,-37.83)
 BASE='https://data.melbourne.vic.gov.au/api/explore/v2.1/catalog/datasets/'
 WHERE=f"within(geo_point_2d, geom'POLYGON(({B[0]} {B[1]},{B[2]} {B[1]},{B[2]} {B[3]},{B[0]} {B[3]},{B[0]} {B[1]}))')"

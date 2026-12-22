@@ -1,3 +1,4 @@
+import {corridor,lettering,swanstonOrigin} from './swanston'
 import {precinctOrigin} from './precinct-steps'
 import {entrance,pinwheel,precinct,squareSigns,setts,glazing} from './precinct'
 import {deckHeight} from './elevation'
@@ -238,7 +239,7 @@ export class DriveWorld{
    return new THREE.MeshBasicMaterial({map,side:THREE.DoubleSide})
   }
   this.materials={
-   trim:flat(0xffffff),display:sign(0),acmi:sign(1),metro:sign(2),
+   lettering:flat(0xffffff,texture(1024,lettering)),trim:flat(0xffffff),display:sign(0),acmi:sign(1),metro:sign(2),
    plaza:flat(0xffffff,texture(512,setts)),glass:flat(0xffffff,texture(256,glazing)),
    old:flat(0xffffff,facadeTexture(false)),modern:flat(0xffffff,facadeTexture(true)),station:flat(0xffffff,heritageTexture('station')),stationGround:flat(0xffffff,heritageTexture('station',true)),stationEntrance:flat(0xffffff,texture(1024,entrance)),cathedral:flat(0xffffff,heritageTexture('cathedral')),heritage:flat(0xffffff,heritageTexture('heritage')),federation:flat(0xffffff,texture(512,pinwheel)),copper:flat(0x507e72),slate:flat(0x5a666c),sandstone:flat(0xc2ae8d),roof:flat(0xffffff,stipple('#b4b1a8',183)),
    sidewalk:flat(0xffffff,paving()),bluestone:flat(0xffffff,stipple('#858888',73)),median:flat(0xffffff,stipple('#9b9d90',45)),storey:flat(0xffffff,groundFloor()),curb:flat(0xc1bfb8),road:flat(0xffffff,stipple('#55595c',67)),path:flat(0xffffff,stipple('#a8a398',81)),
@@ -307,6 +308,7 @@ export class DriveWorld{
   const batches=Object.fromEntries(Object.keys(this.materials).map(k=>[k,batch()])) as Record<string,Batch>
   const seen=new Set<string>()
   const centre=local(position,precinctOrigin)
+  const ids=new Set<number>()
   let station=false,square=false
   for(const f of data.buildings){
    yield
@@ -315,16 +317,17 @@ export class DriveWorld{
    // 2023 inventory. Preserve overhead clearance in the flat driving scene.
    const structure=f.properties?.structure_id
    if(structure===811161)continue
-   const measured=!!f.properties?.measured,h=Math.max(measured?.35:3,Math.min(350,Number(f.properties?.render_height)||8)),base=Math.max(structure===817439?6:0,Math.min(h-.1,Number(f.properties?.render_min_height)||0)),landmark=String(f.properties?.landmark||'')
+   const measured=!!f.properties?.measured,h=Math.max(measured?.35:3,Math.min(350,Number(f.properties?.render_height)||8)),base=structure===805833&&Number(f.properties?.render_min_height)<=2.5?0:Math.max(structure===817439?6:0,Math.min(h-.1,Number(f.properties?.render_min_height)||0)),landmark=String(f.properties?.landmark||'')
    for(const poly of polygons(f)){
     const rings=poly.map(r=>converted(r,position)).filter(r=>r.length>=3)
     if(!rings.length||!polyNear(rings[0],radius))continue
     const key=poly[0].map(c=>c.map(x=>x.toFixed(6)).join(',')).sort().join('|')+':'+h
     if(seen.has(key))continue;seen.add(key)
+    if(structure)ids.add(structure)
     if(structure===804817)station=true
     if(structure===805928)square=true
     const seed=Number(poly[0][0][0])*1094+Number(poly[0][0][1])*831
-    const modern=h>30||noise(seed)>.82,wall=batches[landmark&&batches[landmark]?landmark:modern?'modern':'old']
+    const modern=h>30||noise(seed)>.82,wall=batches[structure===805833||structure===818838||structure===817696?'heritage':landmark&&batches[landmark]?landmark:modern?'modern':'old']
     const shade=noise(seed+2),color=new THREE.Color(modern?0xdde6e8:shade>.5?0xe5dcd0:0xd4cbc2).multiplyScalar(.87+shade*.18)
     const roofColor=new THREE.Color(modern?0xb8bbbf:0xa79b8d)
     let top=h
@@ -419,6 +422,12 @@ export class DriveWorld{
     }
    }
   }
+  corridor(local(position,swanstonOrigin),ids,(key,a,b,c,d,color)=>{
+   if(!key.startsWith('label'))return quad(batches[key],a,b,c,d,color)
+   const index=Number(key.slice(5)),row=1-index/8,atlas=batches.lettering
+   for(const i of [0,1,2,0,2,3])vertex(atlas,[a,b,c,d][i],i===1||i===2?1:0,row-(i<2?.123:.002),white)
+  })
+  yield
   precinct(centre,(key,a,b,c,d,color)=>quad(batches[key],a,b,c,d,color),station,square)
   if(square){
    const outline=[[57,-61],[94,-71],[126,-83],[141,-55],[183,-66],[197,-24],[163,-11],[167,9],[130,16],[111,-3],[76,10],[58,-35]]

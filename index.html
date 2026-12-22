@@ -7,13 +7,13 @@
   <meta name="description" content="Explore Melbourne on foot or by car in an interactive, live geography-powered city simulator.">
   <title>Unwalked — Melbourne</title>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
-  <script type="module" crossorigin src="./assets/index-DwUPaSHn.js"></script>
+  <script type="module" crossorigin src="./assets/index-BXgkWGf_.js"></script>
   <link rel="stylesheet" crossorigin href="./assets/index-BY_Zyfmh.css">
 </head>
 <body>
   <main id="app">
     <div id="map" aria-label="Interactive 3D map of Melbourne"></div>
-    <div id="drive-viewport" hidden aria-label="Perspective driving view"><div class="drive-attribution"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> · <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://data.melbourne.vic.gov.au/" target="_blank" rel="noopener">City of Melbourne (CC BY)</a> · <a href="https://opendata.transport.vic.gov.au/dataset/victorian-traffic-signals" target="_blank" rel="noopener">Transport Victoria (CC BY)</a></div></div>
+    <div id="drive-viewport" hidden aria-label="Perspective driving view"><div class="drive-attribution"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> · <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://data.melbourne.vic.gov.au/" target="_blank" rel="noopener">City of Melbourne (CC BY)</a> · <a href="https://opendata.transport.vic.gov.au/dataset/victorian-traffic-signals" target="_blank" rel="noopener">Transport Victoria (CC BY)</a> · <a href="https://opendata.transport.vic.gov.au/dataset/gtfs-schedule" target="_blank" rel="noopener">DTP GTFS (CC BY 4.0)</a></div></div>
     <div id="world-signs" aria-label="Nearby place markers"></div>
     <header class="topbar">
       <div class="brand"><span class="brand-mark" aria-hidden="true">↗</span><div><h1>unwalked<span>.</span></h1><p>Melbourne, Australia</p></div></div>
@@ -52,7 +52,7 @@
         <div class="activity-summary"><span id="foot-state" class="data-state">Fetching counts…</span><strong id="foot-count">—</strong><span>recorded crossings at nearest sensor / reported hour</span><small id="foot-sensor">City of Melbourne pedestrian counts</small><small id="foot-time"></small></div>
         <div class="historical-traffic"><b id="road-state" class="data-state">Road sensor loading…</b><strong id="road-reading">Loading counts…</strong><small id="road-date"></small><small id="road-calibration"></small><a href="https://data.melbourne.vic.gov.au/explore/dataset/transport-activity-counts/" target="_blank" rel="noopener noreferrer">City hourly road sensor data ↗</a><a id="google-traffic" href="https://www.google.com/maps/@?api=1&amp;map_action=map&amp;center=-37.810384,144.95557&amp;zoom=16&amp;layer=traffic" target="_blank" rel="noopener noreferrer">Google Maps live traffic ↗</a><a href="https://traffic.vicroads.vic.gov.au/" target="_blank" rel="noopener noreferrer">VicTraffic disruptions ↗</a></div>
         <div id="sensor-list" class="sensor-list"></div>
-        <div class="activity-row"><div><b id="npc-count">0</b><span>AI pedestrians</span></div><div><b id="car-count">0</b><span>Simulated cars</span></div><div><b id="tram-count">0</b><span>Simulated trams</span></div></div>
+        <div class="activity-row"><div><b id="npc-count">0</b><span>AI pedestrians</span></div><div><b id="car-count">0</b><span>Simulated cars</span></div><div><b id="tram-count">0</b><span>Simulated trams</span></div></div><div id="pt-detail">Scheduled transit · simulated positions</div>
         <p class="activity-note" id="event-freshness"></p><p class="activity-note">Crowds and car density respond to nearby recent counts when available. Individual actors and signal timings are simulated. Tram activity is time-based, not vehicle GPS. Google traffic opens separately; weather is a current model, not a station observation.</p>
         <div class="wiki-footer"><a href="https://data.melbourne.vic.gov.au/explore/dataset/pedestrian-counting-system-past-hour-counts-per-minute/" target="_blank" rel="noopener noreferrer">Pedestrian sensors ↗</a><a href="https://www.transport.vic.gov.au/" target="_blank" rel="noopener noreferrer">Transport Victoria ↗</a></div>
       </div>

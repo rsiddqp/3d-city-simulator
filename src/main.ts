@@ -28,9 +28,14 @@ import {frameWork} from './frame-work'
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 let map: maplibregl.Map
 let avatar: AvatarLayer
-const startPoint=new URLSearchParams(location.search).get("start")
-const stationStart=startPoint==="flinders",squareStart=startPoint==="federation"
-let position: Location = stationStart?{lng:144.96769,lat:-37.81726}:squareStart?{lng:144.96825,lat:-37.818084}:{...START}, cameraHeading = stationStart?217:squareStart?70:START_HEADING, playerHeading = cameraHeading, walked = 0
+const demos:Record<string,[number,number,number]>={
+ flinders:[144.96769,-37.81726,217],federation:[144.96825,-37.818084,70],
+ swanston:[144.96427,-37.81021,32],trams:[144.96421,-37.81070,354],
+ buses:[144.96404,-37.81164,82]
+}
+const demo=new URLSearchParams(location.search).get('start')||''
+const initial=Object.hasOwn(demos,demo)?demos[demo]:[START.lng,START.lat,START_HEADING]
+let position:Location={lng:initial[0],lat:initial[1]},cameraHeading=initial[2],playerHeading=cameraHeading,walked=0
 let surface=ground
 let decks:StreetSegment[]=[]
 let roads:StreetSegment[]=[],car:VehicleState|undefined,driving=false,driven=0,lastImpact=0
@@ -452,6 +457,7 @@ function renderActivity(){
   $('solar-state').textContent='Local solar phase: '+environment.phase+' · sun '+Math.round(environment.altitude)+'° above horizon (negative at night)'
   $('event-freshness').textContent=events?'Event index: '+eventListings.length+' dated listings · '+ageLabel(Date.parse(events.retrieved),now)+(now-Date.parse(events.retrieved)>2*3600000?' · delayed':''):'Event index unavailable'
   $('npc-count').textContent=String(count?.pedestrians||0);$('car-count').textContent=String(count?.cars||0);$('tram-count').textContent=String(count?.trams||0)
+  $('pt-detail').textContent=(count?.buses||0)+' buses · '+($('app').dataset.cyclists||0)+' cyclists · '+($('app').dataset.transit==='timetable'?($('app').dataset.representative==='true'?'Typical weekday simulation':'Timetable simulation'):'Local simulation')
   const source=reading?.status==='recent'?'Recent pedestrian sensor':reading?'Last available count · delayed':'No recent local sensor reading'
   $('foot-state').textContent=source;$('foot-state').dataset.state=reading?.status||'unavailable'
   $('foot-count').textContent=reading?reading.count.toLocaleString('en-AU'):'—'

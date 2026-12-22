@@ -89,7 +89,7 @@ export function squareSigns(ctx:Canvas){
 
 // Local east/south offsets from 144.9671, -37.8183 measured on the city polygons.
 // Positive depth projects towards the viewer. All trim joins its supporting wall.
-export function precinct(origin:Vector3,face:Face,station:boolean,square:boolean){
+export function facade(origin:Vector3,face:Face){
  const at=(x:number,y:number,z:number)=>new Vector3(origin.x+x,y,origin.z+z)
  function wall(x:number,z:number,dx:number,dz:number){
   const norm=Math.hypot(dx,dz)
@@ -106,6 +106,10 @@ export function precinct(origin:Vector3,face:Face,station:boolean,square:boolean
   }
   return {point,panel,box}
  }
+ return wall
+}
+export function precinct(origin:Vector3,face:Face,station:boolean,square:boolean){
+ const wall=facade(origin,face)
  function staircase(s:typeof stairs[number],colour:number){
   const {box}=wall(s.x,s.z,s.dx,s.dz)
   for(let i=0;i<s.count;i++)box(s.left,s.right,-.18,rise*(i+1),-.1,s.depth-tread*i,colour)

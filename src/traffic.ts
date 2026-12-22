@@ -1,3 +1,6 @@
+import {stepLift} from './precinct-steps.ts'
+import {timetable,type Timetable} from './transit.ts'
+import {TransitView} from './transit-view.ts'
 import {transportLines} from './bridge-lines.ts'
 import {gradeBridges,heightOn,type Profile} from './elevation.ts'
 import * as THREE from 'three'
@@ -102,6 +105,12 @@ export class CityTraffic {
  readonly group=new THREE.Group()
  private meshes:Record<string,THREE.InstancedMesh>={}
  private sim=new TrafficSimulation()
+ private table?:Timetable
+ private transit=new TransitView()
+ private roads:StreetSegment[]=[]
+ private blocked=(p:Location)=>false
+ private fallback=false
+ private countsPT={trams:0,buses:0}
  private matrix=new THREE.Object3D()
  private max=220
  private mobile=matchMedia('(max-width:760px), (pointer:coarse)').matches
@@ -115,6 +124,14 @@ export class CityTraffic {
    const mat=new THREE.MeshStandardMaterial({color,roughness:.82});
    const mesh=new THREE.InstancedMesh(g,mat,limit);mesh.count=0;mesh.frustumCulled=false;this.meshes[name]=mesh;this.group.add(mesh)
   }
+  this.group.add(this.transit.group)
+  this.sim.setDensity('tram',0)
+  timetable().then(t=>{this.table=t}).catch(e=>{
+   console.warn('Using local rail fallback',e);this.fallback=true;this.sim.setDensity('tram',4)
+  })
+  add('transit',new THREE.BoxGeometry(),0xffffff,3200)
+  add('busWheel',new THREE.CylinderGeometry(.47,.47,.22,12),0xffffff,120)
+  add('cycle',new THREE.TorusGeometry(.32,.033,5,16).rotateY(Math.PI/2),0xffffff,100)
   add('body',new THREE.CapsuleGeometry(.18,.34,4,8),0xffffff)
   add('hips',new THREE.BoxGeometry(.27,.20,.20),0xffffff)
   add('shoe',new RoundedBoxGeometry(.13,.10,.25,1,.025),0xffffff,440)
@@ -159,10 +176,14 @@ export class CityTraffic {
   add('signalLamp',new THREE.SphereGeometry(.085,8,6),0xffffff,270)
   add('tramPantograph',new THREE.BoxGeometry(.09,.09,1.23),0x4e585d,32)
  }
- receive(features:MapGeoJSONFeature[],position:Location,blocked:(p:Location)=>boolean,detail?:CityDetail,heading=0,segments?:StreetSegment[]){this.sim.receive(segments??streetSegments(features,position,560),position,blocked,detail?{signals:detail.signals,covers:p=>detail.covers(p),sidewalk:p=>detail.sidewalk(p),road:p=>detail.road(p)}:{},heading,this.playerCar)}
+ receive(features:MapGeoJSONFeature[],position:Location,blocked:(p:Location)=>boolean,detail?:CityDetail,heading=0,segments?:StreetSegment[]){
+  this.blocked=blocked
+  const network=segments??streetSegments(features,position,560)
+  this.roads=network.filter(s=>s.kind!=='path')
+  this.sim.receive(network,position,blocked,detail?{signals:detail.signals,covers:p=>detail.covers(p),sidewalk:p=>detail.sidewalk(p),road:p=>detail.road(p)}:{},heading,this.playerCar)}
  setDensity(value:number,_p:Location){this.sim.setDensity('pedestrian',Math.min(this.mobile?68:108,Math.max(5,value)))}
  setActivitySamples(car:ActivitySample[],pedestrian:ActivitySample[]){this.sim.setActivitySamples(car,pedestrian)}
- setTramDensity(value:number){this.sim.setDensity('tram',value)}
+ setTramDensity(value:number){if(this.fallback)this.sim.setDensity('tram',value)}
  setAtmosphere(night:number,rain:number){
   for(const name of ['front','rear','tramLamp','tramDestination']){const m=this.meshes[name].material as THREE.MeshStandardMaterial;m.emissive.copy(m.color);m.emissiveIntensity=.15+night*1.3}
   this.sim.setWeather(rain)
@@ -170,13 +191,18 @@ export class CityTraffic {
  setCarDensity(value:number,_p:Location){this.sim.setDensity('car',Math.min(this.mobile?25:42,Math.max(8,value+7)))}
  setPlayerHeight(h:number){this.sim.playerHeight=h}
  setPlayerCar(p:Location|undefined){this.playerCar=p}
- occupiedForSummon(p:Location){return this.sim.actors.some(a=>distance(a.position,p)<(a.kind==='tram'?12:a.kind==='car'?5:2.5))}
+ occupiedForSummon(p:Location){return this.sim.transit.some(u=>distance(p,u)<13)||this.sim.actors.some(a=>distance(a.position,p)<(a.kind==='tram'?12:a.kind==='car'?5:2.5))}
  impact(previous:Location,next:Location,heading:number,speed:number){return this.sim.impact(previous,next,heading,speed)}
  signal(p:Location,h:number){return this.sim.nearbySignal(p,h)}
  pedestrianNear(p:Location,talk=false){return this.sim.pedestrianNear(p,talk)}
- counts(){return {pedestrians:this.sim.actors.filter(a=>a.kind==='pedestrian').length,cars:this.sim.actors.filter(a=>a.kind==='car').length,trams:this.sim.actors.filter(a=>a.kind==='tram').length}}
+ counts(){return {pedestrians:this.sim.actors.filter(a=>a.kind==='pedestrian'&&!a.cyclist).length,cars:this.sim.actors.filter(a=>a.kind==='car').length,buses:this.countsPT.buses,trams:this.countsPT.trams+this.sim.actors.filter(a=>a.kind==='tram').length}}
  update(p:Location,dt:number,heading=0){
   if(!this.group.visible)return
+  if(this.table){
+   const obstacles=this.sim.actors.map(a=>({p:a.position,lift:this.sim.height(a),car:a.kind==='car'}))
+   this.table.update(p,this.roads,Math.min(.15,dt),this.sim.playerHeight,obstacles)
+   this.sim.transit=Array.from(this.table.units.values())
+  }
   this.sim.step(p,dt,this.playerCar,heading)
   const counts:Record<string,number>={}
   const palette=[0x3a5e75,0xc77145,0x417d69,0xd9c5a1,0x8c6a9a,0x8099ad,0x2a3544,0xe5e1d5,0xa84c4d,0x478e99,0xd8a646,0x564651]
@@ -187,12 +213,13 @@ export class CityTraffic {
    if(color!==undefined)mesh.setColorAt(i,this.tint.setHex(color))
    counts[name]=i+1
   }
+  if(this.table)this.transit.render(this.table,p,this.roads,place,this.blocked)
   for(const a of this.sim.actors){
    const pt=a.position
    const metres=distance(p,pt);if(metres>(a.kind==='pedestrian'?220:400))continue
    const x=(pt.lng-p.lng)*111195*Math.cos(p.lat*Math.PI/180),z=-(pt.lat-p.lat)*111195
    const ang=-a.heading*Math.PI/180
-   const lift=this.sim.height(a),segment=a.leg.edge.segment
+   const lift=this.sim.height(a)+(a.kind==='pedestrian'?stepLift(pt):0),segment=a.leg.edge.segment
    const pitch=a.kind!=='pedestrian'&&segment.bridge&&!a.leg.next
     ?Math.atan((heightOn(segment,move(pt,a.heading,1))-heightOn(segment,move(pt,a.heading,-1)))/2):0
    const sin=Math.sin(pitch),cos=Math.cos(pitch)
@@ -209,6 +236,24 @@ export class CityTraffic {
     const stride=Math.sin(a.phase)*Math.min(.46,a.speed*.35)
     const skin=[0xd8a17b,0xab7656,0xc58f6b,0x8f573c,0xe8bf9e,0x81543d][(a.style+a.id)%6],pants=[0x263641,0x4c535b,0x273747,0x655f54,0x38404b,0x254058][(a.style+Math.floor(a.id/3))%6]
     const shirt=palette[a.style+6*(a.id%2)],bob=Math.abs(Math.sin(a.phase))*.035*Math.min(1,a.speed)
+    if(a.cyclist){
+     for(const k of [-1,1]){
+      add('cycle',0,.33,k*.58,0,0,0x24272a)
+      add('trim',0,.55,k*.34,k*.89,0,shirt,.065,.76,.065)
+      const pedal=Math.sin(a.phase*.53)*k
+      add('leg',k*.125,.65+pedal*.12,-.04,.28+pedal*.37,0,pants)
+      add('shoe',k*.125,.35+pedal*.15,-.1,0,0,0x2a2c33)
+      add('arm',k*.205,1.18,-.35,.76,0,shirt)
+      add('hand',k*.21,1.02,-.53,0,0,skin)
+     }
+     add('trim',0,.78,0,0,0,shirt,.065,.065,1)
+     add('trim',0,.74,-.52,0,0,0x333333,.06,.61,.06)
+     add('trim',0,1.03,-.53,0,0,0x333333,.55,.055,.055)
+     add('body',0,1.15,-.08,-.41,0,shirt)
+     add('head',0,1.56,-.25,0,0,skin)
+     add('hair',0,1.60,-.25,0,0,0xf9cc4c,1.19,1.1,1.21)
+     continue
+    }
     add('body',0,1.13-stumble+bob,0,stumble,0,shirt);add('hips',0,.80-stumble*.5,0,0,0,pants);add('head',0,1.60-stumble+bob,-.015,stumble,0,skin);
     const hair=[0x221e21,0x573728,0xb98c51,0x342621,0x8e8580][a.id%5]
     const top=1.60-stumble+bob
@@ -275,7 +320,14 @@ export class CityTraffic {
    place('signalPole',x,1.85,z,ang);place('signalHead',x,3.32,z,ang)
    for(let i=0;i<3;i++)place('signalLamp',x+Math.sin(ang)*.11,3.56-i*.23,z+Math.cos(ang)*.11,ang,0,0,i===0?(!sig.green&&!sig.amber?0xff3535:0x421b1b):i===1?(sig.amber?0xffc14c:0x483919):(sig.green?0x57fa76:0x16442b))
   }
-  if(performance.now()-this.lastReport>1000){this.lastReport=performance.now();const app=document.getElementById('app');if(app){for(const k of ['pedestrian','car','tram'] as const){const nearby=this.sim.actors.filter(a=>a.kind===k&&distance(a.position,p)<(k==='pedestrian'?115:180));app.dataset[k+'Nearby']=String(nearby.length);app.dataset[k+'Moving']=String(nearby.filter(a=>a.speed>.35).length)}app.dataset.signalsNearby=String(counts.signalPole||0)}}
+  if(performance.now()-this.lastReport>1000){this.lastReport=performance.now();const app=document.getElementById('app');if(app){
+   const nearbyUnits=this.sim.transit.filter(u=>distance(p,u)<210)
+   this.countsPT={trams:nearbyUnits.filter(u=>!u.service.bus).length,buses:nearbyUnits.filter(u=>u.service.bus).length}
+   app.dataset.representative=String(!!this.table?.representative)
+   app.dataset.buses=String(this.countsPT.buses)
+   app.dataset.cyclists=String(this.sim.actors.filter(a=>a.cyclist).length)
+   app.dataset.transit=this.table?'timetable':this.fallback?'fallback':'loading'
+   for(const k of ['pedestrian','car','tram'] as const){const nearby=this.sim.actors.filter(a=>a.kind===k&&distance(a.position,p)<(k==='pedestrian'?115:180));app.dataset[k+'Nearby']=String(nearby.length+(k==='tram'?this.countsPT.trams:0));app.dataset[k+'Moving']=String(nearby.filter(a=>a.speed>.35).length+(k==='tram'?nearbyUnits.filter(u=>!u.service.bus&&u.speed>.35).length:0))}app.dataset.signalsNearby=String(counts.signalPole||0)}}
   for(const [name,m] of Object.entries(this.meshes)){m.count=counts[name]||0;if(m.count){m.instanceMatrix.needsUpdate=true;if(m.instanceColor)m.instanceColor.needsUpdate=true}}
  }
 }

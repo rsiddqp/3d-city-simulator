@@ -7,7 +7,7 @@ import type {ActorKind,StreetSegment} from './traffic.ts'
 type Junction={position:Location;kind:'INT'|'POS';approaches:Edge[];axis:number}
 type Edge={segment:StreetSegment;dir:1|-1;start:Location;end:Location;heading:number}
 type Leg={points:Location[];lengths:number[];length:number;edge:Edge;next?:Edge;following?:Leg}
-export type TrafficActor={id:number;kind:ActorKind;position:Location;heading:number;speed:number;cruise:number;style:number;phase:number;leg:Leg;along:number;side:number;impact:number;impulse:number;impactHeading:number;offset:Location;dwell:number;stalled?:number;visited?:string[];journey?:Location;retiring?:boolean}
+export type TrafficActor={id:number;kind:ActorKind;position:Location;heading:number;speed:number;cruise:number;style:number;phase:number;leg:Leg;along:number;side:number;impact:number;impulse:number;impactHeading:number;offset:Location;dwell:number;stalled?:number;visited?:string[];journey?:Location;retiring?:boolean;cyclist?:boolean}
 export type Signal={id:string;position:Location;heading:number;green:boolean;amber:boolean}
 export type TrafficEnvironment={signals?:{id:string;position:Location;kind:'INT'|'POS'}[];covers?:(p:Location)=>boolean;sidewalk?:(p:Location)=>boolean;road?:(p:Location)=>boolean}
 export type ActivitySample={position:Location;count:number}
@@ -49,6 +49,10 @@ export class TrafficSimulation{
  private routes=new Map<string,Leg|null>()
  private focusHeading=0
  playerHeight=0
+ transit:import('./transit.ts').Unit[]=[]
+ private previousPlayer?:Location
+ private vx=0
+ private vy=0
  height(a:TrafficActor){
   const l=a.leg
   if(!l.next)return heightOn(l.edge.segment,a.position)
@@ -234,7 +238,7 @@ export class TrafficSimulation{
  pedestrianNear(p:Location,talk=false){
   let nearest:TrafficActor|undefined,range=6
   for(const a of this.actors){
-   if(a.kind!=='pedestrian'||a.impact>0)continue
+   if(a.kind!=='pedestrian'||a.cyclist||a.impact>0)continue
    const d=distance(p,a.position)
    if(d>range||Math.abs(this.height(a)-this.playerHeight)>1.1)continue
    const h=bearing(p,a.position)
@@ -278,8 +282,9 @@ export class TrafficSimulation{
     const along=l.length*(.08+this.random()*.84),s=sample(l,along),dist=distance(p,s.point)
     if(dist>range||dist<(k==='pedestrian'?7:k==='tram'?25:13)||!initial&&!this.hiddenSpawn(p,s.point,k))continue
     if(this.blocked(s.point)||(this.playerCar&&distance(this.playerCar,s.point)<(k==='pedestrian'?2:8))||this.actors.some(a=>distance(a.position,s.point)<(k==='pedestrian'?(a.kind==='pedestrian'?1.5:1.4):a.kind==='pedestrian'?1.4:k==='tram'&&a.kind==='tram'?32:k==='tram'||a.kind==='tram'?8:7)))continue
-    const cruise=k==='tram'?6.5:k==='car'?6+this.random()*4.5:1.0+this.random()*.75
-    this.actors.push({id:++this.counter,kind:k,position:s.point,heading:s.heading,speed:cruise*.65,cruise,style:Math.floor(this.random()*6),phase:this.random()*6,leg:l,along,side,impact:0,impulse:0,impactHeading:0,offset:{lat:0,lng:0},dwell:0,visited:[e.segment.key],journey:s.point});need--
+    const cyclist=k==='pedestrian'&&this.counter%10===3&&l.length>5
+    const cruise=cyclist?3.8:k==='tram'?6.5:k==='car'?6+this.random()*4.5:1.0+this.random()*.75
+    this.actors.push({id:++this.counter,kind:k,cyclist,position:s.point,heading:s.heading,speed:cruise*.65,cruise,style:Math.floor(this.random()*6),phase:this.random()*6,leg:l,along,side,impact:0,impulse:0,impactHeading:0,offset:{lat:0,lng:0},dwell:0,visited:[e.segment.key],journey:s.point});need--
    }
   }
  }
@@ -299,6 +304,14 @@ export class TrafficSimulation{
     if(excess){const gone=new Set(near.filter(a=>this.hiddenSpawn(p,a.position,k)).sort((a,b)=>distance(b.position,p)-distance(a.position,p)).slice(0,Math.min(excess,2)).map(a=>a.id));this.actors=this.actors.filter(a=>!gone.has(a.id))}
    }
    this.fill(p,false,kind)}
+  // Estimate actual player motion, including reverse driving and coasting.
+  const old=this.previousPlayer
+  if(old&&dt>.001){
+   const f=1-Math.exp(-dt*9),x=(p.lng-old.lng)*87837/dt,y=(p.lat-old.lat)*111195/dt
+   if(Math.hypot(x,y)>60){this.vx=0;this.vy=0}
+   else{this.vx+=(x-this.vx)*f;this.vy+=(y-this.vy)*f}
+  }
+  this.previousPlayer={...p}
   // Order walkers on each directed footway once per tick. Keep a walking
   // gap behind slower companions and anyone who has stopped to chat.
   const leaders=new Map<number,TrafficActor>()
@@ -333,6 +346,35 @@ export class TrafficSimulation{
     }
     if(player&&Math.abs(this.height(a)-this.playerHeight)<2.4){const d=distance(a.position,player),ang=Math.abs(delta(bearing(a.position,player),sample(a.leg,a.along).heading))*Math.PI/180;if(Math.cos(ang)>0&&Math.abs(d*Math.sin(ang))<1.7&&d<13)desired=Math.min(desired,Math.max(0,(d-(a.kind==='tram'?8:4.5))*1.3))}
    }
+   const lift=this.height(a)
+   const dx=(p.lng-a.position.lng)*87837,dy=(p.lat-a.position.lat)*111195
+   const theta=a.heading*Math.PI/180,sn=Math.sin(theta),cs=Math.cos(theta)
+   if(Math.abs(dx)<40&&Math.abs(dy)<40&&Math.abs(lift-this.playerHeight)<1.9){
+    const rx=this.vx-sn*a.speed,ry=this.vy-cs*a.speed
+    const seconds=Math.max(0,Math.min(2.2,-(dx*rx+dy*ry)/(rx*rx+ry*ry+.001)))
+    const miss=Math.hypot(dx+rx*seconds,dy+ry*seconds)
+    const ahead=dx*sn+dy*cs
+    if(vehicle&&ahead>0&&((miss<2.5&&seconds>0)||Math.abs(dx*cs-dy*sn)<1.85)){
+     desired=Math.min(desired,Math.sqrt(7*Math.max(0,ahead-5)))
+    }else if(!vehicle&&miss<2.25&&(seconds>0||ahead>0)&&a.impact<=0){
+     desired=0
+     const speed=Math.hypot(this.vx,this.vy)
+     if(speed>1&&seconds<1.55){
+      const side=dx*this.vy-dy*this.vx>0?-1:1
+      const next=move(a.position,Math.atan2(this.vx,this.vy)*180/Math.PI+90*side,dt*2.2)
+      if(!this.blocked(next)&&!this.environment.road?.(next)&&Math.hypot(a.offset.lat*111195,a.offset.lng*87837)<1.65){
+       a.offset.lat+=next.lat-a.position.lat;a.offset.lng+=next.lng-a.position.lng
+      }
+     }
+    }
+   }
+   for(const u of this.transit){
+    const x=(u.lng-a.position.lng)*87837,y=(u.lat-a.position.lat)*111195
+    if(Math.abs(x)>32||Math.abs(y)>32||Math.abs(lift-u.lift)>2)continue
+    const ahead=x*sn+y*cs
+    if(ahead>0&&Math.abs(x*cs-y*sn)<(vehicle?2.4:1.65))
+     desired=Math.min(desired,Math.sqrt(6*Math.max(0,ahead-(u.service.bus?9:13))))
+   }
    const leader=leaders.get(a.id)
    if(leader)desired=Math.min(desired,Math.max(0,leader.speed+(leader.along-a.along-1.05)*1.5))
    if(a.dwell>0){a.dwell-=dt;desired=0}
@@ -361,6 +403,13 @@ export class TrafficSimulation{
  }
  impact(previous:Location,next:Location,h:number,speed:number):TrafficImpact|undefined{
   let hit:TrafficImpact|undefined
+  for(const u of this.transit){
+   if(Math.abs(u.lift-this.playerHeight)>2.4)continue
+   const x=(next.lng-u.lng)*87837,y=(next.lat-u.lat)*111195,r=u.heading*Math.PI/180
+   if(Math.abs(x*Math.sin(r)+y*Math.cos(r))>(u.service.bus?7.5:11.5)||Math.abs(x*Math.cos(r)-y*Math.sin(r))>2.2)continue
+   if(distance(previous,u)+.001<distance(next,u))continue
+   return {kind:u.service.bus?'car':'tram',strength:Math.min(1,Math.abs(speed)/11+.2),heading:bearing(u,next)}
+  }
   for(const a of this.actors){
    if(Math.abs(this.height(a)-this.playerHeight)>2.4)continue
    const d=distance(next,a.position),angle=delta(bearing(next,a.position),h)*Math.PI/180
