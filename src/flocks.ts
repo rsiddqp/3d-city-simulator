@@ -1,12 +1,13 @@
 import * as THREE from 'three'
-import {START,move,distance,type Location} from './geo.ts'
+import type {StreetSegment} from './traffic.ts'
+import {START,START_HEADING,move,distance,type Location} from './geo.ts'
 
 type Species='pigeon'|'gull'|'cockatoo'
 type Colony={centre:Location;species:Species;size:number;radius:number;altitude:number;launch?:number;away:number}
 const colours={
- pigeon:[0x83909c,0x344e55,0x535d71,0x252c39,0xcb815c],
+ pigeon:[0x677787,0x164b4a,0x344156,0x161a26,0xff9852],
  gull:[0xe6e9ea,0xffffff,0xbac5d0,0x303a46,0xf16b36],
- cockatoo:[0xfffbea,0xfffef7,0xeee9d5,0xf8d15a,0x3d4144]
+ cockatoo:[0xfffbea,0xfffef7,0xfff2cc,0xffc21b,0x3d4144]
 }
 const clamp=(x:number)=>Math.min(1,Math.max(0,x))
 const smooth=(x:number)=>clamp(x)**2*(3-2*clamp(x))
@@ -35,6 +36,7 @@ export function flight(t:number,r:number,height:number,member:number,ground:bool
 }
 export class Flocks{
  private colonies:Colony[]=[]
+ private paths:Colony[]=[]
  private time=0
  private matrix=new THREE.Object3D()
  private colour=new THREE.Color()
@@ -45,8 +47,11 @@ export class Flocks{
   const add=(centre:Location,species:Species,size:number,radius:number,altitude:number)=>{
    this.colonies.push({centre,species,size,radius,altitude,away:0})
   }
-  add(move(START,265,16),'pigeon',9,12,6)
-  add(move(START,265,43),'cockatoo',8,22,10)
+  add(move(START,START_HEADING,8.5),'pigeon',10,10,5)
+  // Put the crossing flight above the path, clear of the skyline and
+  // the walking camera's central avatar. The orbit starts at its north edge.
+  add(move(move(START,START_HEADING,21),0,7),'cockatoo',7,11,7.5)
+  add(move(START,START_HEADING,59),'cockatoo',8,22,13)
   for(const [lng,lat] of [[144.9544,-37.8108],[144.9688,-37.8179],[144.9646,-37.81],[144.957,-37.808],[144.9515,-37.818],[144.974,-37.813],[144.9663,-37.8199],[144.945,-37.8157]]){
    add({lng,lat},'pigeon',7,10,5)
   }
@@ -54,6 +59,21 @@ export class Flocks{
    add({lng,lat},'gull',11,29,8)
   }
   this.mesh.frustumCulled=false;this.mesh.count=0
+ }
+ // Retain active groups across map refreshes so a flight is never restarted
+ // by a new tile. Street segments arrive sorted nearest first.
+ seedPaths(player:Location,segments:StreetSegment[],blocked:(p:Location)=>boolean){
+  this.paths=this.paths.filter(g=>distance(player,g.centre)<210)
+  for(const s of segments){
+   if(this.paths.length>=20)break
+   if(s.kind!=='path'||s.bridge||s.length<12)continue
+   const centre={lng:(s.a.lng+s.b.lng)/2,lat:(s.a.lat+s.b.lat)/2}
+   if(distance(player,centre)>175)continue
+   if(this.colonies.some(g=>g.species==='pigeon'&&distance(g.centre,centre)<42))continue
+   if(this.paths.some(g=>distance(g.centre,centre)<54))continue
+   if(blocked(centre)||[0,90,180,270].some(h=>blocked(move(centre,h,2))))continue
+   this.paths.push({centre,species:'pigeon',size:5,radius:7,altitude:4,away:0})
+  }
  }
  update(origin:Location,player:Location,daylight:number,dt:number){
   this.time+=Math.min(.16,dt)
@@ -64,20 +84,23 @@ export class Flocks{
    this.mesh.setMatrixAt(index,this.matrix.matrix.premultiply(this.transform))
    this.mesh.setColorAt(index++,this.colour.setHex(color))
   }
-  for(const group of this.colonies){
+  for(const groups of [this.colonies,this.paths])for(const group of groups){
    const range=distance(group.centre,player)
    if(range>190||daylight<.14)continue
    const ground=group.species==='pigeon'
-   if(ground&&group.launch===undefined&&range<11){
+   if(ground&&group.launch===undefined&&range<6.8){
     group.launch=this.time
     // Point the tangent away from the approaching rider.
     group.away=Math.atan2((group.centre.lat-player.lat)*111195,(group.centre.lng-player.lng)*87900)
    }
-   if(group.launch!==undefined&&this.time-group.launch>11&&range>15)group.launch=undefined
+   if(group.launch!==undefined&&this.time-group.launch>11&&range>8)group.launch=undefined
    const x=(group.centre.lng-origin.lng)*111195*Math.cos(origin.lat*Math.PI/180)
    const z=(origin.lat-group.centre.lat)*111195
    const [body,head,wing,tip,beak]=colours[group.species]
-   const size=(ground?1:1.47)*smooth((190-range)/35)*smooth((daylight-.14)/.18)
+   // A small readability boost keeps wings visible at mobile render scales.
+   const far=ground?66:155
+   if(range>=far)continue
+   const size=(ground?1.24:1.64)*(1+.55*smooth(range/32))*smooth((far-range)/18)*smooth((daylight-.14)/.18)
    for(let i=0;i<group.size&&index+10<=this.mesh.instanceMatrix.count;i++){
     const time=ground?group.launch===undefined?-this.time-1:this.time-group.launch:this.time
     const f=flight(time,group.radius,group.altitude,i,ground)
@@ -89,18 +112,18 @@ export class Flocks{
     this.transform.scale(this.matrix.scale.setScalar(size))
     // Rotate the flight path about the stationary feeding spots.
     const ox=ground?Math.cos(i*2.4)*1.85:0,oz=ground?Math.sin(i*2.4)*1.85:0
-    this.transform.setPosition(x+ox+(f.x-ox)*Math.cos(a)+(f.z-oz)*Math.sin(a),f.y,z+oz-(f.x-ox)*Math.sin(a)+(f.z-oz)*Math.cos(a))
-    part(0,0,0,.17,.17,.34,body)
-    part(0,.09,-.13,.127,.13,.14,head)
-    part(0,.08,-.213,.05,.035,.093,beak)
+    this.transform.setPosition(x+ox+(f.x-ox)*Math.cos(a)+(f.z-oz)*Math.sin(a),f.y+.18*(size-1)*(1-f.spread),z+oz-(f.x-ox)*Math.sin(a)+(f.z-oz)*Math.cos(a))
+    part(0,0,0,.18,.18,.35,ground&&i%3===1?0xc8d0d3:body)
+    part(0,.102,-.13,.136,.153,.15,head)
+    part(0,.102,-.213,.053,.043,.098,beak)
     part(0,.012,.18,.122,.042,.24,tip)
     if(group.species==='cockatoo')part(0,.157,-.09,.042,.072,.108,tip)
     for(const side of [-1,1]){
      const flap=f.flap*f.spread
-     const span=.052+.26*f.spread
+     const span=.057+.29*f.spread
      const dx=Math.cos(flap)*span,dy=Math.sin(flap)*span
-     part(side*(.064+dx*.44),.02+dy*.44,0,span,.051,.22,wing,side*flap)
-     if(f.spread>.02)part(side*(.064+dx*1.14),.02+dy*1.14,.04,span*.65,.032,.125,tip,side*flap)
+     part(side*(.064+dx*.44),.02+dy*.44,0,span,.067,.235,wing,side*flap)
+     if(f.spread>.02)part(side*(.064+dx*1.14),.02+dy*1.14,.04,span*.65,.045,.146,tip,side*flap)
      else part(side*.042,-.105,0,.019,.14,.025,beak)
     }
    }

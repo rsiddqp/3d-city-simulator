@@ -27,7 +27,7 @@ export class StreetTrees {
   private matrix=new THREE.Object3D()
   private max=650
   daylight=1
-  private flocks=new Flocks()
+  readonly flocks=new Flocks()
   private perches:{x:number;z:number;seed:number}[]=[]
   private birds=new THREE.InstancedMesh(new THREE.SphereGeometry(.5,7,5),new THREE.MeshStandardMaterial({roughness:1}),240)
   private birdTint=new THREE.Color()

@@ -128,7 +128,9 @@ export class AvatarLayer implements CustomLayerInterface {
   setFurniture(features:MapGeoJSONFeature[],occupied:(p:Location)=>boolean) { this.trees.setLanes(occupied);this.furniture.receive(features,this.position,occupied);if(!this.driveRenderer?.enabled)this.map?.triggerRepaint() }
   setFacades(features:MapGeoJSONFeature[]){if(!this.driveRenderer?.enabled)this.facades.receive(features,this.position)}
   setStorefronts(places:Place[],features:MapGeoJSONFeature[]){this.storefronts.receive(places,features,this.position)}
-  setTraffic(features:MapGeoJSONFeature[],blocked:(p:Location)=>boolean,detail?:CityDetail,heading=0,segments?:StreetSegment[]){this.traffic.receive(features,this.position,blocked,detail,heading,segments);this.urban.receive(segments??streetSegments(features,this.position,260),this.position,p=>blocked(p)||!!detail?.road(p))}
+  setTraffic(features:MapGeoJSONFeature[],blocked:(p:Location)=>boolean,detail?:CityDetail,heading=0,segments?:StreetSegment[]){
+    if(segments)this.trees.flocks.seedPaths(this.position,segments,p=>blocked(p)||!!detail?.road(p))
+    this.traffic.receive(features,this.position,blocked,detail,heading,segments);this.urban.receive(segments??streetSegments(features,this.position,260),this.position,p=>blocked(p)||!!detail?.road(p))}
   setBike(bike?:import('./bike').Bike){
     if(this.driveRenderer)this.driveRenderer.bike=bike
     if(bike){

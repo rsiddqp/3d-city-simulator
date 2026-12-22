@@ -22,3 +22,35 @@ test('park flocks react to approach, fit the instance buffer and disappear at ni
  flock.update(START,START,0,0)
  assert.equal(flock.mesh.count,0)
 })
+
+test('the starting flock is close enough to see before the rider moves',()=>{
+ const flock=new Flocks()
+ flock.update(START,START,1,0)
+ const m=flock.mesh.instanceMatrix.array
+ // The first ten pigeons have eight parts each. Count bodies ahead of the
+ // start, on the path and within 11 metres of the viewing position.
+ let visible=0
+ for(let i=0;i<10;i++){
+  const j=i*8*16
+  if(m[j+12]<-5&&m[j+12]>-11&&Math.abs(m[j+14])<3&&m[j+13]<.5)visible++
+ }
+ assert.ok(visible>=8)
+})
+
+test('a clear footway outside landmark areas gets one persistent flock',()=>{
+ const p=move(START,90,500)
+ const path={a:move(p,0,10),b:move(p,180,10),kind:'path' as const,key:'footway',heading:180,length:20,width:3}
+ const flock=new Flocks()
+ flock.seedPaths(p,[path],()=>true)
+ flock.seedPaths(p,[{...path,bridge:true},{...path,kind:'road'}],()=>false)
+ flock.update(p,p,1,0)
+ assert.equal(flock.mesh.count,0)
+ flock.seedPaths(p,[path,path],()=>false)
+ flock.update(p,p,1,0)
+ assert.equal(flock.mesh.count,40)
+ for(let i=0;i<15;i++)flock.update(p,p,1,.1)
+ flock.seedPaths(p,[path],()=>false)
+ flock.update(p,p,1,0)
+ assert.equal(flock.mesh.count,40)
+ assert.ok(flock.mesh.instanceMatrix.array[13]>2)
+})
