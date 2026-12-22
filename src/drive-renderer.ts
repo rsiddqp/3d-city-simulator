@@ -167,8 +167,13 @@ void main(){
   }
   if(bike){
    this.pitch+=(Math.atan(this.grade)-this.pitch)*(1-Math.exp(-9*dt))
-   this.camera.position.set(0,this.elevation+1.58+.006*Math.sin(bike.travel*3),0)
-   this.camera.rotation.set(this.pitch-.099-.024*bike.brake,-heading*Math.PI/180,-bike.lean,'YXZ')
+   // The head follows the inside of the bend and stays more upright than
+   // the frame. Weight transfer pitches the view on acceleration and braking.
+   const yaw=heading*Math.PI/180,shift=.48*Math.sin(bike.lean)
+   const bob=.006*Math.sin(bike.travel*2.65)*Math.min(1,bike.speed)
+   const transfer=Math.max(-.06,Math.min(.025,bike.acceleration*.008))
+   this.camera.position.set(Math.cos(yaw)*shift,this.elevation+1.58+bob+transfer-.36*(1-Math.cos(bike.lean)),Math.sin(yaw)*shift)
+   this.camera.rotation.set(this.pitch-.099+transfer*.75,-yaw-bike.lean*.105,-bike.lean*.44,'YXZ')
    this.camera.updateMatrixWorld()
    this.riding=true
   }else{

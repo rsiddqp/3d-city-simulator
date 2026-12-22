@@ -48,6 +48,10 @@ export class CityDetail{
   this.signals=raw.signals.map(([id,lng,lat,kind,name])=>({id:String(id),position:{lng,lat},kind,name}))
  }
  covers(p:Location){return p.lng>=this.bounds[0]+.0001&&p.lat>=this.bounds[1]+.0001&&p.lng<=this.bounds[2]-.0001&&p.lat<=this.bounds[3]-.0001}
+ bikeRoughness(p:Location){
+  if(this.index.at(p,[0,1,6]))return 0
+  return this.index.at(p,[5])?1:this.index.at(p,[3])?.4:0
+ }
  sidewalk(p:Location){return this.index.at(p,[1])||(!this.index.at(p,[0,6])&&this.index.at(p,[7]))}
  road(p:Location){return this.index.at(p,[0,6])}
  nearSurfaces(p:Location,radius:number){

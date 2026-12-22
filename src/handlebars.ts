@@ -82,8 +82,10 @@ export class Handlebars {
   if(this.camera.aspect!==width){this.camera.aspect=width;this.camera.updateProjectionMatrix()}
   const scale=Math.min(1,width/1.27)
   this.bars.scale.setScalar(scale)
-  this.bars.position.set(0,-.54*.637*(aspect<.8?.50:.58)+.003*Math.sin(b.travel*2.6)-.013*b.brake,-.54)
-  this.bars.rotation.set(0,-.16*b.steer,-b.lean*.63)
+  const compression=Math.max(-.025,Math.min(.015,b.acceleration*.004))
+  const vibration=Math.min(1,b.speed/3)*(.002*Math.sin(b.travel*2.65)+(.001+.004*b.roughness)*Math.sin(b.travel*8.3))
+  this.bars.position.set(-.018*b.lean,-.54*.637*(aspect<.8?.50:.58)+vibration+compression,-.54)
+  this.bars.rotation.set(compression*1.6,-b.fork*.44,-b.lean*.48,"YXZ")
   this.ambient.intensity=.6+day*1.1
   renderer.autoClear=false;renderer.clearDepth();renderer.render(this.scene,this.camera);renderer.autoClear=true
  }

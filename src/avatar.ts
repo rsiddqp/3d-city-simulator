@@ -96,7 +96,7 @@ export class AvatarLayer implements CustomLayerInterface {
     void this.trees.load().then(()=>{this.trees.update(this.position);map.triggerRepaint()})
   }
   update(position: Location, heading: number, walking: boolean, running: boolean, delta: number, cameraHeading=heading) {
-    this.position = position; this.trees.update(position); this.furniture.update(position); this.traffic.update(position,delta,cameraHeading);if(!this.driveRenderer?.enabled)this.facades.update(position);this.urban.update(position);this.storefronts.update(position); this.heading = heading; this.walking = walking; this.running = running
+    this.position = position; this.trees.update(position,delta); this.furniture.update(position); this.traffic.update(position,delta,cameraHeading);if(!this.driveRenderer?.enabled)this.facades.update(position);this.urban.update(position);this.storefronts.update(position); this.heading = heading; this.walking = walking; this.running = running
     if (walking&&!this.skating) this.step += delta * (running ? 12 : 8)
     const stride = walking&&!this.skating ? Math.sin(this.step) * (running ? 0.7 : 0.48) : 0
     this.legs[0].rotation.x = stride; this.legs[1].rotation.x = -stride

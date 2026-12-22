@@ -41,3 +41,30 @@ test('grade affects speed and obstacles stop travel',()=>{
  const stopped=run(0,3)
  assert.ok(stopped.travel<3&&stopped.travel>2.8)
 })
+
+test('cornering lean scales with speed, settles upright and is stable across frame rates',()=>{
+ function turn(speed:number,hz:number){
+  const bike=mountBike(START,0)
+  bike.speed=speed
+  for(let i=0;i<hz;i++)ride(bike,{steer:.65,power:0,brake:0},1/hz,0,()=>false)
+  return bike
+ }
+ const fast=turn(8,60),slow=turn(3,60),mobile=turn(8,30)
+ assert.ok(fast.lean>slow.lean&&fast.lean<.6)
+ assert.ok(Math.abs(fast.heading-mobile.heading)<.02)
+ assert.ok(distance(fast.position,mobile.position)<.01)
+ for(let i=0;i<60;i++)ride(fast,{steer:0,power:0,brake:0},1/60,0,()=>false)
+ assert.ok(Math.abs(fast.lean)<.002)
+})
+test('wet brakes need more distance and rough ground slows coasting',()=>{
+ function run(rain:number,roughness:number,brake:number){
+  const bike=mountBike(START,0)
+  bike.speed=8
+  for(let i=0;i<150;i++)ride(bike,{steer:0,power:0,brake},1/60,0,()=>false,rain,roughness)
+  return bike
+ }
+ const wet=run(1,0,1),dry=run(0,0,1)
+ assert.equal(wet.speed,0)
+ assert.ok(wet.travel>dry.travel)
+ assert.ok(run(0,1,0).speed<run(0,0,0).speed)
+})

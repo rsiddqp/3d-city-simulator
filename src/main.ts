@@ -634,7 +634,7 @@ function syncTransport(){
   avatar.setBike(bike);startDriveView();updateVehicleHud();follow();updateHud();lastCandidateUpdate=0
 }
 function stopBike(){
- if(bike)Object.assign(bike,{speed:0,steer:0,lean:0,brake:0})
+ if(bike)Object.assign(bike,{speed:0,steer:0,lean:0,rollRate:0,fork:0,acceleration:0,brake:0})
 }
 function clearBike(){
  bike=undefined;avatar?.setBike()
@@ -694,12 +694,13 @@ function frame(now: number) {
     const running=pressed.has('shift')
     let moved=false
     if(bike){
+      const roughness=surface.deck?0:cityDetail?.bikeRoughness(position)??0
       const pad=dial.read()
       const input={power:pressed.has('w')?1:pad.power,steer:r||pad.steer,brake:pressed.has('s')||pressed.has(' ')?1:pad.brake}
       let remaining=dt
       while(remaining>0){
         const step=Math.min(remaining,1/60);remaining-=step
-        ride(bike,input,step,surface.grade,footBlocked)
+        ride(bike,input,step,surface.grade,footBlocked,environment.rain,roughness)
         position=bike.position;playerHeading=bike.heading
         surface=streetFloor(position,playerHeading,false)??surface
       }

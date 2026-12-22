@@ -118,3 +118,9 @@ Try Queens Bridge over the Yarra or Graham Street Skate Park in Port Melbourne. 
 [Road review map](docs/road-review.geojson) records the first potential footprint or water overlap on each flagged segment. The December 2026 check sampled the centreline every five metres on 16,260 in-bounds road segments from nine OpenFreeMap zoom-14 tiles, with City of Melbourne footprints where available. The map flags 150 service and 21 local segments for inspection. Tile overlaps can repeat a street. A flagged point can be a covered entrance, a loading bay or a data mismatch. An unflagged road can still have clearance issues at its edges. These points are for simulator QA only.
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) under ODbL via [OpenFreeMap](https://openfreemap.org/), with [City of Melbourne](https://data.melbourne.vic.gov.au/) building data under CC BY.
+
+### E-bike handling and birds
+
+The bike uses speed-dependent steering, a damped lean and a more upright head camera. Braking and cornering share a grip limit. Rain reduces traction, while mapped grass and bluestone add rolling resistance and handlebar vibration. Bridge decks override the ground beneath them.
+
+Ride straight ahead from the Flagstaff Gardens spawn to scatter the pigeons. Daytime flocks include cockatoos above the gardens and gulls around Docklands and the Yarra. Their locations and movements are simulated.
