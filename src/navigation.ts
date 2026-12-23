@@ -1,9 +1,10 @@
+import {cycleKind} from './cycle-path.ts'
 import type { Map as MapLibreMap, MapGeoJSONFeature } from 'maplibre-gl'
 import { distance, move, type Location } from './geo.ts'
 import type { Landmark } from './wiki'
 import { categories,type Place } from './places.ts'
 type XY = [number,number]
-type Shape = { kind:'water'|'park'|'building'|'road'|'path'; points: number[][][] }
+type Shape = { kind:'water'|'park'|'building'|'road'|'path'|'cycle'; points: number[][][] }
 const radius=145
 function relative(p:Location,c:number[]): XY {return [(c[0]-p.lng)*111195*Math.cos(p.lat*Math.PI/180),-(c[1]-p.lat)*111195]}
 function segmentDistance(p:Location,a:number[],b:number[]): number {
@@ -55,8 +56,8 @@ export class NavigationMap {
     this.roads=data('transportation').filter(f=>f.properties?.brunnel!=='tunnel')
     for(const f of this.roads) {
       const cls=f.properties?.class
-      if(!['motorway','trunk','primary','secondary','tertiary','minor','street','street_limited','service','track','path','pedestrian'].includes(cls))continue
-      for(const line of lines(f))if(near(p,line))this.shapes.push({kind:['path','pedestrian'].includes(cls)?'path':'road',points:[line]})
+      if(!['motorway','trunk','primary','secondary','tertiary','minor','street','street_limited','service','track','path','pedestrian','cycleway'].includes(cls))continue
+      for(const line of lines(f))if(near(p,line))this.shapes.push({kind:cycleKind(f.properties)?'cycle':['path','pedestrian','cycleway'].includes(cls)?'path':'road',points:[line]})
     }
     this.names=data('transportation_name').filter(f=>(f.properties?.name||f.properties?.name_en)&&lines(f).some(line=>near(p,line)))
   }
@@ -106,12 +107,12 @@ export class NavigationMap {
       points.forEach((c,i)=>{const [x,y]=xy(c);i?ctx.lineTo(x,y):ctx.moveTo(x,y)})
       if(close)ctx.closePath()
     }
-    for(const kind of ['water','park','building','road','path'] as const){
+    for(const kind of ['water','park','building','road','path','cycle'] as const){
       for(const s of this.shapes){
         if(s.kind!==kind)continue
-        ctx.beginPath();for(const points of s.points)path(points,kind!=='road'&&kind!=='path')
-        if(kind==='road'||kind==='path') {
-          ctx.lineCap='round';ctx.lineJoin='round';ctx.strokeStyle=kind==='road'?'#a0a9a1':'#647d70';ctx.lineWidth=kind==='road'?3.2*size/200:1.4*size/200;ctx.stroke()
+        ctx.beginPath();for(const points of s.points)path(points,kind!=='road'&&kind!=='path'&&kind!=='cycle')
+        if(kind==='road'||kind==='path'||kind==='cycle') {
+          ctx.lineCap='round';ctx.lineJoin='round';ctx.strokeStyle=kind==='cycle'?'#6aebc0':kind==='road'?'#a0a9a1':'#647d70';ctx.lineWidth=kind==='cycle'?2.3*size/200:kind==='road'?3.2*size/200:1.4*size/200;ctx.stroke()
         } else { ctx.fillStyle=kind==='water'?'#467e96':kind==='park'?'#456c50':'#536463';ctx.fill('evenodd') }
       }
     }

@@ -107,7 +107,7 @@ export class TrafficSimulation{
    if(unique.length!==4||[...this.junctions.values()].some(j=>distance(j.position,roads[0].start)<45))continue
    this.junctions.set(key,{position:roads[0].start,kind:'INT',approaches:unique.map(e=>directed(e.segment,e.dir===1?-1:1)),axis:roads[0].heading})
   }
-  this.inLane=laneIndex(segments);this.signalPosts=[];this.signalsReady=false
+  this.inLane=laneIndex(segments,true);this.signalPosts=[];this.signalsReady=false
   if(!this.initialized){this.fill(p,true);this.initialized=this.actors.length>0}
  }
  setActivitySamples(car:ActivitySample[],pedestrian:ActivitySample[]){this.activity={car,pedestrian}

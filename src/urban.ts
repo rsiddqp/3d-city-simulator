@@ -1,3 +1,4 @@
+import {laneIndex} from './driving.ts'
 import * as THREE from 'three'
 import {distance,move,type Location} from './geo'
 import type {StreetSegment} from './traffic'
@@ -54,6 +55,7 @@ export class UrbanDetail {
   const items:Prop[]=[]
   const add=(name:string,point:Location,y:number,heading:number,sx=1,sy=1,sz=1)=>items.push({name,p:point,y,angle:-heading*Math.PI/180,sx,sy,sz})
   const local=roads.filter(r=>r.kind==='road'&&!r.bridge&&r.width>=5&&distance(p,routePoint(r,r.length/2,0))<240+r.length/2)
+  const occupied=laneIndex(roads,true)
   const lamps:Location[]=[],crossings:Location[]=[]
   // Broad-phase local road lookup for kerbs, junction markings and lamp siting.
   const grid=new Map<string,StreetSegment[]>(),cell=(x:number)=>Math.floor(x/35)
@@ -77,7 +79,7 @@ export class UrbanDetail {
    for(let d=11;d<r.length-8;d+=24){
     for(const side of [-1,1]){
      const point=routePoint(r,d,side*(r.width/2+1.65))
-     if(distance(p,point)>325||blocked(point)||lamps.some(x=>distance(x,point)<16)||nearby(point).some(other=>other!==r&&segmentHits(point,other,0)))continue
+     if(distance(p,point)>325||occupied(point)||blocked(point)||lamps.some(x=>distance(x,point)<16)||nearby(point).some(other=>other!==r&&segmentHits(point,other,0)))continue
      lamps.push(point);add('lamp',point,2.8,h,1,5.5,1)
      const overhang=move(point,h-side*90,.67)
      add('arm',overhang,5.48,h,1.4,.085,.085);add('luminaire',move(point,h-side*90,1.28),5.42,h,.52,.15,.25);add('lampPool',move(point,h-side*90,1.5),.025,h,17,1,17)

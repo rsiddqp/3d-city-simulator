@@ -1,7 +1,8 @@
+import {Guardrails} from './guardrails'
 import {corridor,lettering,swanstonOrigin} from './swanston'
 import {precinctOrigin} from './precinct-steps'
 import {entrance,pinwheel,precinct,squareSigns,setts,glazing} from './precinct'
-import {deckHeight} from './elevation'
+import {deckHeight,railConflict} from './elevation'
 import {features,parks} from './skating'
 import {laneIndex} from './driving'
 import * as THREE from 'three'
@@ -130,6 +131,40 @@ function strip(b:Batch,a:THREE.Vector3,c:THREE.Vector3,width:number,y:number,off
 // with a horizontal disk that cuts across the slope.
 type Joint={r:StreetSegment;start:boolean}
 const jointKey=(r:StreetSegment,p:Location)=>r.kind+':'+p.lng.toFixed(6)+','+p.lat.toFixed(6)
+function worldPoint(origin:Location,v:THREE.Vector3){
+ return {lng:origin.lng+v.x/(metres*Math.cos(origin.lat*Math.PI/180)),lat:origin.lat-v.z/metres}
+}
+
+// Use the actual mapped line including short bends, never a straight shortcut
+// along the river. Keep shared promenades visually distinct from cycle tracks.
+function cyclePath(b:Record<string,Batch>,r:StreetSegment,a:THREE.Vector3,c:THREE.Vector3,origin:Location,lanes:ReturnType<typeof laneIndex>){
+ const dedicated=r.cycle==='dedicated',surface=dedicated?b.cycle:b.shared
+ const w=r.width,steps=Math.ceil(r.length/3),y=dedicated?-.012:-.017
+ const dir=c.clone().sub(a).normalize(),side=new THREE.Vector3(-dir.z,0,dir.x)
+ const crossing=(v:THREE.Vector3)=>lanes(worldPoint(origin,v),s=>!s.bridge&&Math.abs(Math.sin((s.heading-r.heading)*Math.PI/180))>.52)
+ for(let i=0;i<steps;i++){
+  const u=a.clone().lerp(c,i/steps),v=a.clone().lerp(c,(i+1)/steps)
+  if(crossing(u.clone().lerp(v,.5)))continue
+  strip(surface,u,v,w,y)
+  for(const sign of [-1,1])strip(dedicated?b.paint:b.cycle,u,v,dedicated?.065:.105,y+.004,sign*(w/2-.16))
+  if(dedicated&&!r.oneway&&i%2===0&&steps>2)strip(b.paint,u,v,.065,y+.005)
+ }
+ for(const p of [a,c])if(!crossing(p))disc(surface,p,w/2,y-.002)
+ // White bicycle stencils, batched with the lane markings.
+ for(let d=10;d<r.length-4;d+=28){
+  const centre=a.clone().addScaledVector(dir,d)
+  if(crossing(centre))continue
+  const at=(x:number,z:number)=>centre.clone().addScaledVector(side,x).addScaledVector(dir,z)
+  const line=(p:THREE.Vector3,q:THREE.Vector3)=>strip(b.paint,p,q,.062,y+.008)
+  for(const x of [-.51,.51]){
+   const wheel=(i:number)=>at(x+.31*Math.cos(i*Math.PI/6),-.14+.31*Math.sin(i*Math.PI/6))
+   for(let i=0;i<12;i++)line(wheel(i),wheel(i+1))
+  }
+  const rear=at(-.51,-.14),hub=at(0,-.14),seat=at(-.22,.29),fork=at(.35,.29)
+  line(rear,hub);line(hub,seat);line(seat,rear);line(seat,fork);line(fork,hub)
+  line(at(.51,-.14),at(.30,.48));line(at(.30,.48),at(.54,.48));line(at(-.37,.34),at(-.14,.34))
+ }
+}
 function bridgeJoints(segments:StreetSegment[]){
  const joints=new Map<string,Joint[]>()
  for(const r of segments)if(r.bridge)for(const start of [true,false]){
@@ -152,7 +187,7 @@ function joinNormal(joints:Map<string,Joint[]>,r:StreetSegment,start:boolean,nor
 }
 // Subdivide long map edges so a bridge represented by just two endpoints
 // still has a smooth rise. Use the same metre profile as the controller.
-function drawSpan(b:Record<string,Batch>,r:StreetSegment,a:THREE.Vector3,c:THREE.Vector3,origin:Location,inLane:(p:Location)=>boolean,joints:Map<string,Joint[]>){
+function drawSpan(b:Record<string,Batch>,r:StreetSegment,a:THREE.Vector3,c:THREE.Vector3,origin:Location,inLane:ReturnType<typeof laneIndex>,joints:Map<string,Joint[]>,guards:Guardrails,surveyedRoad?:CityDetail){
  const dir=c.clone().sub(a).normalize(),normal=new THREE.Vector3(-dir.z,0,dir.x)
  const road=r.kind==='road',half=r.width/2+(road?1.8:0)
  const steps=Math.max(2,Math.ceil(r.length/3))
@@ -174,7 +209,12 @@ function drawSpan(b:Record<string,Batch>,r:StreetSegment,a:THREE.Vector3,c:THREE
    ribbon(b.wire,u,v,.065,5.4)
    continue
   }
+  const lowPath=!road&&Math.max(u.y,v.y)<.08
+  // Leave the surveyed road visible where the walking route crosses flush.
+  const mid=u.clone().lerp(v,.5)
+  if(lowPath&&inLane(worldPoint(origin,mid),s=>!s.bridge))continue
   ribbon(b.sidewalk,u,v,2*half,-.095)
+  if(r.cycle)for(const side of [-1,1])ribbon(b.cycle,u,v,.14,-.081,side*(half-.38))
   if(road){
    ribbon(b.road,u,v,r.width,-.075,0,3)
    if(r.width>=8&&i%3===1)ribbon(b.paint,u,v,.115,-.057)
@@ -192,8 +232,12 @@ function drawSpan(b:Record<string,Batch>,r:StreetSegment,a:THREE.Vector3,c:THREE
    const offset=side*half
    const l=edge(u,offset,0),h=edge(v,offset,0)
    quad(b.curb,l,h,h.clone().setY(h.y-.57),l.clone().setY(l.y-.57))
-   const m=l.clone().lerp(h,.5)
-   if(road&&inLane({lng:origin.lng+m.x/(metres*Math.cos(origin.lat*Math.PI/180)),lat:origin.lat-m.z/metres}))continue
+   if(railConflict(r,worldPoint(origin,l),worldPoint(origin,h),l.y,h.y,inLane))continue
+   if(Math.max(l.y,h.y)<1.8&&surveyedRoad){
+    const m=l.clone().lerp(h,.5)
+    if([l,m,h].some(p=>surveyedRoad.road(worldPoint(origin,p))))continue
+   }
+   guards.add(worldPoint(origin,l),worldPoint(origin,h),l.y,h.y)
    strip(b.curb,l,h,.23,.08)
    for(const y of [.53,1.04])strip(b.rail,l,h,.12,y)
    const post=l.clone().addScaledVector(dir,.09)
@@ -222,6 +266,7 @@ function segmentNear(a:THREE.Vector3,c:THREE.Vector3,r:number){
  * All geometry is created in metres around a stable geographic origin. */
 export class DriveWorld{
  readonly group=new THREE.Group()
+ guards=new Guardrails()
  private terrain=new THREE.Group()
  private anchor?:Location
  private lastBuild=0
@@ -243,6 +288,7 @@ export class DriveWorld{
    plaza:flat(0xffffff,texture(512,setts)),glass:flat(0xffffff,texture(256,glazing)),
    old:flat(0xffffff,facadeTexture(false)),modern:flat(0xffffff,facadeTexture(true)),station:flat(0xffffff,heritageTexture('station')),stationGround:flat(0xffffff,heritageTexture('station',true)),stationEntrance:flat(0xffffff,texture(1024,entrance)),cathedral:flat(0xffffff,heritageTexture('cathedral')),heritage:flat(0xffffff,heritageTexture('heritage')),federation:flat(0xffffff,texture(512,pinwheel)),copper:flat(0x507e72),slate:flat(0x5a666c),sandstone:flat(0xc2ae8d),roof:flat(0xffffff,stipple('#b4b1a8',183)),
    sidewalk:flat(0xffffff,paving()),bluestone:flat(0xffffff,stipple('#858888',73)),median:flat(0xffffff,stipple('#9b9d90',45)),storey:flat(0xffffff,groundFloor()),curb:flat(0xc1bfb8),road:flat(0xffffff,stipple('#55595c',67)),path:flat(0xffffff,stipple('#a8a398',81)),
+   cycle:flat(0xffffff,stipple('#38796a',65)),shared:flat(0xffffff,stipple('#b9aa91',80)),
    paint:flat(0xe7e5da),rail:flat(0x414c53),wire:flat(0x4b5658),grass:flat(0xffffff,stipple('#77926a',123)),water:new THREE.MeshStandardMaterial({color:0x6b9ba6,roughness:.38,metalness:.05,side:THREE.DoubleSide,map:texture(128,ctx=>{ctx.fillStyle='#406d7c';ctx.fillRect(0,0,128,128);for(let i=0;i<380;i++){ctx.strokeStyle=noise(i)>.72?'#bad8d933':'#244c5c40';ctx.lineWidth=.6+noise(i+400);const x=noise(i+22)*128,y=noise(i+83)*128;ctx.beginPath();ctx.moveTo(x,y);ctx.quadraticCurveTo(x+6,y-1.4,x+12+noise(i+91)*17,y+.5);ctx.stroke()}})}),
    southernGlass:flat(0xffffff,facadeTexture(true)),southernRoof:flat(0xc8d6dc),pier:flat(0xffffff,stipple('#897b68',212)),
    shadow:new THREE.MeshBasicMaterial({color:0x243946,transparent:true,opacity:.085,depthWrite:false,side:THREE.DoubleSide})
@@ -273,7 +319,7 @@ export class DriveWorld{
   const entry=this.materials.stationEntrance as THREE.MeshStandardMaterial
   entry.emissiveMap=entry.map;entry.emissive.set(0xffda93);entry.emissiveIntensity=.52*night
   this.landmarks.setNight(night);
-  for(const key of ['road','sidewalk','bluestone','path']){
+  for(const key of ['road','sidewalk','bluestone','path','cycle','shared']){
    const m=this.materials[key] as THREE.MeshStandardMaterial
    m.color.set(0xffffff).lerp(new THREE.Color(0x85929a),rain*.65)
    m.roughness=.93-rain*.56;m.metalness=rain*.12
@@ -489,6 +535,7 @@ export class DriveWorld{
    }
   }
   const roads=data.segments??streetSegments(data.transport,position,radius+100)
+  const guards=new Guardrails()
   const joints=bridgeJoints(roads)
   const inLane=laneIndex(roads)
   const joins=new Set<string>()
@@ -497,7 +544,11 @@ export class DriveWorld{
    const a=local(position,r.a),c=local(position,r.b)
    if(!segmentNear(a,c,radius))continue
    const len=a.distanceTo(c),dir=c.clone().sub(a).normalize()
-   if(r.bridge){drawSpan(batches,r,a,c,position,inLane,joints);continue}
+   if(r.bridge){drawSpan(batches,r,a,c,position,inLane,joints,guards,data.detail);continue}
+   if(r.cycle){
+    cyclePath(batches,r,a,c,position,inLane)
+    continue
+   }
    if(r.kind==='path'){if(!data.detail?.sidewalk({lng:(r.a.lng+r.b.lng)/2,lat:(r.a.lat+r.b.lat)/2}))strip(batches.path,a,c,r.width+1.4,-.154,0,4);continue}
    if(r.kind==='rail'){
     for(const side of [-.66,.66])strip(batches.rail,a,c,.115,-.008,side,5)
@@ -545,6 +596,7 @@ export class DriveWorld{
    for(const [key,b] of Object.entries(batches)){yield;const mesh=materialMesh(b,this.materials[key]);if(mesh){if(key==='shadow')mesh.renderOrder=2;next.add(mesh)}}
    if(next.children.length===1&&!plazas.children.length)return
   this.group.remove(this.terrain);this.terrain.traverse(o=>{if(o instanceof THREE.Mesh)o.geometry.dispose()});this.terrain=next;this.group.add(next)
+  this.guards=guards
   this.builtSpans=new Map(roads.filter(r=>r.bridge).map(r=>[r.key,r]))
   this.anchor={...position};this.lastBuild=performance.now();this.requested=undefined;committed=true
   }finally{if(!committed)next.traverse(o=>{if(o instanceof THREE.Mesh)o.geometry.dispose()})}

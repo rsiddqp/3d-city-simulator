@@ -177,6 +177,9 @@ export class AvatarLayer implements CustomLayerInterface {
     }catch(error){console.warn('Dedicated driving view unavailable; using map view',error);this.stopDriving();return false}
   }
   stopDriving(){this.driveRenderer?.stop();this.facades.group.visible=true;this.urban.setDriving(false)}
+  hitsRail(p:Location,height:number){
+    return !!this.driveRenderer?.enabled&&this.driveRenderer.world.guards.blocks(p,height)
+  }
   get nativeDriving(){return !!this.driveRenderer?.enabled}
   refreshDriving(data:WorldData){this.driveRenderer?.refresh(data,this.position)}
   drawDriving(heading:number,speed:number,wide:boolean,dt:number,blocked:(p:Location)=>boolean,rawDt?:number,driving=true){this.driveRenderer?.render(this.position,heading,speed,wide,dt,blocked,rawDt,driving)}

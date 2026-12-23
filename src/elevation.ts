@@ -1,9 +1,10 @@
+import {laneIndex} from './driving.ts'
 import type {Location} from './geo.ts'
 import type {StreetSegment} from './traffic.ts'
 
 // OpenMapTiles layer is an ordering, not a height. Estimate one clearance
 // per layer and limit the approach grade on short spans.
-export type Profile={start:number;end:number;limit:number;crest:number;capA?:number;capB?:number}
+export type Profile={start:number;end:number;limit:number;crest:number;capA?:number;capB?:number;flush?:[number,number][]}
 type Node={cost:number;cap:number;crest?:number;edges:{to:Node;length:number}[]}
 export function gradeBridges(segments:StreetSegment[]){
  const nodes=new Map<string,Node>()
@@ -63,6 +64,30 @@ export function gradeBridges(segments:StreetSegment[]){
   a.cap=Math.min(a.cap,deckHeight(s,0))
   b.cap=Math.min(b.cap,deckHeight(s,s.length))
  }
+ // A short pedestrian span may be tagged as a bridge even across an
+ // at-grade road. Pin low crossing intervals to the pavement, then propagate
+ // the slope limit through the same node graph as the rest of the deck.
+ const lanes=laneIndex(segments.filter(s=>!s.bridge))
+ for(const s of spans){
+  if(s.kind!=='path')continue
+  const steps=Math.ceil(s.length),step=s.length/steps
+  const flush:[number,number][]=[]
+  for(let i=0;i<=steps;i++){
+   const t=i/steps,d=i*step
+   if(deckHeight(s,d)>3.3)continue
+   const p={lng:s.a.lng+(s.b.lng-s.a.lng)*t,lat:s.a.lat+(s.b.lat-s.a.lat)*t}
+   if(!lanes(p,r=>Math.abs(Math.sin((r.heading-s.heading)*Math.PI/180))>.3))continue
+   const lo=Math.max(0,d-s.width/2-1),hi=Math.min(s.length,d+s.width/2+1)
+   const last=flush.at(-1)
+   if(last&&lo<=last[1])last[1]=hi
+   else flush.push([lo,hi])
+  }
+  if(!flush.length)continue
+  s.profile!.flush=flush
+  const a=node(s,s.a),b=node(s,s.b)
+  a.cap=Math.min(a.cap,deckHeight(s,0))
+  b.cap=Math.min(b.cap,deckHeight(s,s.length))
+ }
  // Weld diverging ramps to a common elevation, propagating constraints
  // through short edges so neither side can create a vertical step.
  const pending=[...nodes.values()]
@@ -86,7 +111,9 @@ export function deckHeight(s:StreetSegment,along:number){
  const gap=Number.isFinite(g.crest)?2*(g.crest-Math.min(from,to)):Infinity
  const run=Math.min(from,to)-Math.max(0,12-gap)**2/48
  const t=Math.min(1,Math.max(0,run/(g.limit*14)))
- return Math.min(g.limit*t*t*(3-2*t),(g.capA??Infinity)+along*.11,(g.capB??Infinity)+(s.length-along)*.11)
+ let ceiling=g.limit
+ if(g.flush)for(const [a,b] of g.flush)ceiling=Math.min(ceiling,.10*Math.max(0,a-along,along-b))
+ return Math.min(ceiling,g.limit*t*t*(3-2*t),(g.capA??Infinity)+along*.11,(g.capB??Infinity)+(s.length-along)*.11)
 }
 export function projectSegment(s:StreetSegment,p:Location){
  const scale=111195*Math.cos(p.lat*Math.PI/180)
@@ -136,4 +163,16 @@ export function overhead(decks:StreetSegment[],p:Location,floor:number){
   }
  }
  return ceiling
+}
+
+// Check the whole rail section, not just its centre. A true overpass can
+// still carry a parapet above a lower street or tram line.
+export function railConflict(span:StreetSegment,a:Location,b:Location,ha:number,hb:number,lanes:ReturnType<typeof laneIndex>){
+ const steps=Math.max(1,Math.ceil(Math.hypot((a.lng-b.lng)*88000,(a.lat-b.lat)*111195)/.75))
+ for(let i=0;i<=steps;i++){
+  const t=i/steps,p={lng:a.lng+(b.lng-a.lng)*t,lat:a.lat+(b.lat-a.lat)*t}
+  const h=ha+(hb-ha)*t
+  if(lanes(p,other=>other!==span&&Math.abs(heightOn(other,p)-h)<3.3))return true
+ }
+ return false
 }

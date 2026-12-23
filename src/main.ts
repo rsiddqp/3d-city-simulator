@@ -31,6 +31,8 @@ let avatar: AvatarLayer
 const demos:Record<string,[number,number,number]>={
  flinders:[144.96769,-37.81726,217],federation:[144.96825,-37.818084,70],
  swanston:[144.96427,-37.81021,32],trams:[144.96421,-37.81070,354],
+ southbank:[144.96446,-37.820366,254],crown:[144.95905,-37.822269,237],
+ boulevard:[144.964535,-37.822923,298],docklands:[144.941959,-37.819389,64],
  buses:[144.96404,-37.81164,82]
 }
 const demo=new URLSearchParams(location.search).get('start')||''
@@ -228,11 +230,11 @@ function streetFloor(p:Location,heading:number,carMode:boolean){
 function canTraverse(p:Location,h:number){
  const floor=streetFloor(p,h,true)
  if(!floor||!floor.deck&&insideArea(p,waterAreas))return false
- return canDriveAt(p,h,roads,q=>driveBlocked(q)||floor.height>.35&&!sampleSurface(decks,q,floor.height,true,h,false,.6,.35))
+ return canDriveAt(p,h,roads,q=>driveBlocked(q)||avatar.hitsRail(q,floor.height)||floor.height>.35&&!sampleSurface(decks,q,floor.height,true,h,false,.6,.35))
 }
 function footBlocked(p:Location){
  const floor=streetFloor(p,playerHeading,false)
- if(!floor)return true
+ if(!floor||avatar.hitsRail(p,floor.height))return true
  if(!floor.deck&&insideArea(p,waterAreas)&&!insideArea(p,pierAreas))return true
  return blockAt(p)
 }
@@ -307,7 +309,7 @@ function* refreshGeography(anchor:Location):Generator<void,void,void>{
   yield
   navigation?.refresh(anchor);frontageCache.clear()
   yield
-  const pois=map.querySourceFeatures('openmaptiles',{sourceLayer:'poi'});const inLane=laneIndex(nextRoads)
+  const pois=map.querySourceFeatures('openmaptiles',{sourceLayer:'poi'});const inLane=laneIndex(nextRoads,true)
   avatar.setFurniture(pois,p=>inLane(p)||!!cityDetail?.road(p));avatar.setFacades(buildings);mappedPlaces=osmPlaces(pois);refreshPlaces()
   yield
   avatar.setStorefronts(allPlaces,cityDetail?cityDetail.nearBuildings(anchor,140):buildings)

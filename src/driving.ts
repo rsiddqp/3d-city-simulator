@@ -32,12 +32,12 @@ export function canFitCar(p:Location,heading:number,roads:StreetSegment[],blocke
  }
  return true
 }
-/** Arcade free-roam permits pavements and open space adjacent to mapped roads. */
+/** Keep the chassis inside the mapped carriageway, allowing minor seam error. */
 export function canDriveAt(p:Location,heading:number,roads:StreetSegment[],blocked:(p:Location)=>boolean){
- if(!inBounds(p)||blocked(p)||!isRoad(p,roads,-5))return false
+ if(!inBounds(p)||blocked(p)||!isRoad(p,roads,.45))return false
  for(const front of [-1.95,1.95])for(const side of [-.87,.87]){
   const corner=move(move(p,heading,front),heading+90,side)
-  if(!inBounds(corner)||blocked(corner))return false
+  if(!inBounds(corner)||blocked(corner)||!isRoad(corner,roads,-.45))return false
  }
  return true
 }
@@ -82,10 +82,10 @@ export function exitPosition(car:VehicleState,blocked:(p:Location)=>boolean,road
 }
 
 // Cache nearby segments once per geography refresh for prop and signal placement.
-export function laneIndex(segments:StreetSegment[]){
+export function laneIndex(segments:StreetSegment[],includeCycles=false){
  const cells=new Map<string,StreetSegment[]>(),cell=(v:number)=>Math.floor(v*2500)
  for(const s of segments){
-  if(s.kind==='path')continue
+  if(s.kind==='path'&&!(includeCycles&&s.cycle))continue
   const pad=(s.width/2+2)/87000
   for(let x=cell(Math.min(s.a.lng,s.b.lng)-pad);x<=cell(Math.max(s.a.lng,s.b.lng)+pad);x++)
    for(let y=cell(Math.min(s.a.lat,s.b.lat)-pad);y<=cell(Math.max(s.a.lat,s.b.lat)+pad);y++){
@@ -93,7 +93,7 @@ export function laneIndex(segments:StreetSegment[]){
     list.push(s);cells.set(key,list)
    }
  }
- return (p:Location)=>!!cells.get(cell(p.lng)+':'+cell(p.lat))?.some(s=>roadDistance(p,s)<s.width/2+.55)
+ return (p:Location,accept?:(s:StreetSegment)=>boolean)=>!!cells.get(cell(p.lng)+':'+cell(p.lat))?.some(s=>roadDistance(p,s)<s.width/2+.55&&(!accept||accept(s)))
 }
 export function onDeck(p:Location,bridges:StreetSegment[],vehicle=false){
  return bridges.some(s=>s.bridge&&s.kind!=='rail'&&(!vehicle||s.kind==='road')&&roadDistance(p,s)<=s.width/2+(s.kind==='road'&&!vehicle?1.8:0))
