@@ -1,3 +1,4 @@
+import {halfWidth,walkerDistance} from './evan-walker.ts'
 import { distance,move,inBounds,type Location } from './geo.ts'
 import { bearing,closestOnPath } from './navigation.ts'
 import type { StreetSegment } from './traffic.ts'
@@ -82,10 +83,10 @@ export function exitPosition(car:VehicleState,blocked:(p:Location)=>boolean,road
 }
 
 // Cache nearby segments once per geography refresh for prop and signal placement.
-export function laneIndex(segments:StreetSegment[],includeCycles=false){
+export function laneIndex(segments:StreetSegment[],includeCycles:boolean|'decks'=false){
  const cells=new Map<string,StreetSegment[]>(),cell=(v:number)=>Math.floor(v*2500)
  for(const s of segments){
-  if(s.kind==='path'&&!(includeCycles&&s.cycle))continue
+  if(s.kind==='path'&&!(includeCycles==='decks'?s.bridge:includeCycles&&(s.cycle||s.bridge)))continue
   const pad=(s.width/2+2)/87000
   for(let x=cell(Math.min(s.a.lng,s.b.lng)-pad);x<=cell(Math.max(s.a.lng,s.b.lng)+pad);x++)
    for(let y=cell(Math.min(s.a.lat,s.b.lat)-pad);y<=cell(Math.max(s.a.lat,s.b.lat)+pad);y++){
@@ -96,5 +97,10 @@ export function laneIndex(segments:StreetSegment[],includeCycles=false){
  return (p:Location,accept?:(s:StreetSegment)=>boolean)=>!!cells.get(cell(p.lng)+':'+cell(p.lat))?.some(s=>roadDistance(p,s)<s.width/2+.55&&(!accept||accept(s)))
 }
 export function onDeck(p:Location,bridges:StreetSegment[],vehicle=false){
- return bridges.some(s=>s.bridge&&s.kind!=='rail'&&(!vehicle||s.kind==='road')&&roadDistance(p,s)<=s.width/2+(s.kind==='road'&&!vehicle?1.8:0))
+ return bridges.some(s=>s.bridge&&s.kind!=='rail'&&(!vehicle||s.kind==='road')&&(
+  s.walker?onWalker(p):roadDistance(p,s)<=s.width/2+(s.kind==='road'&&!vehicle?1.8:0)))
+}
+function onWalker(p:Location){
+ const {d,t}=walkerDistance(p)
+ return d<=halfWidth(t)
 }

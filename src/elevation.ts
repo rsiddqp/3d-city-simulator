@@ -1,3 +1,4 @@
+import {halfWidth} from './evan-walker.ts'
 import {laneIndex} from './driving.ts'
 import type {Location} from './geo.ts'
 import type {StreetSegment} from './traffic.ts'
@@ -132,10 +133,10 @@ export function sampleSurface(decks:StreetSegment[],p:Location,previous:number,v
  for(const s of decks){
   if(!s.profile||s.kind==='rail'||vehicle&&s.kind!=='road')continue
   const half=s.width/2+margin+(s.kind==='road'&&!vehicle?1.8:0)
-  const pad=half/87000
+  const pad=(s.walker?6:half)/87000
   if(p.lng<Math.min(s.a.lng,s.b.lng)-pad||p.lng>Math.max(s.a.lng,s.b.lng)+pad||p.lat<Math.min(s.a.lat,s.b.lat)-pad||p.lat>Math.max(s.a.lat,s.b.lat)+pad)continue
   const {along,d}=projectSegment(s,p)
-  if(d>half)continue
+  if(d>(s.walker?halfWidth(along/s.length)+margin:half))continue
   const height=deckHeight(s,along),diff=Math.abs(height-previous)
   if(!spawn&&diff>tolerance)continue
   const score=d+(spawn?0:diff*3)
@@ -154,10 +155,10 @@ export function overhead(decks:StreetSegment[],p:Location,floor:number){
  for(const s of decks){
   if(s.kind==='rail'||!s.profile)continue
   const half=s.width/2+(s.kind==='road'?1.8:0)
-  const pad=half/87000
+  const pad=(s.walker?6:half)/87000
   if(p.lng<Math.min(s.a.lng,s.b.lng)-pad||p.lng>Math.max(s.a.lng,s.b.lng)+pad||p.lat<Math.min(s.a.lat,s.b.lat)-pad||p.lat>Math.max(s.a.lat,s.b.lat)+pad)continue
   const q=projectSegment(s,p)
-  if(q.d<=half){
+  if(q.d<=(s.walker?halfWidth(q.along/s.length):half)){
    const y=deckHeight(s,q.along)
    if(y>floor+2.55)ceiling=Math.min(ceiling,y)
   }
@@ -172,7 +173,13 @@ export function railConflict(span:StreetSegment,a:Location,b:Location,ha:number,
  for(let i=0;i<=steps;i++){
   const t=i/steps,p={lng:a.lng+(b.lng-a.lng)*t,lat:a.lat+(b.lat-a.lat)*t}
   const h=ha+(hb-ha)*t
-  if(lanes(p,other=>other!==span&&Math.abs(heightOn(other,p)-h)<3.3))return true
+  if(lanes(p,other=>{
+   if(other===span)return false
+   const gap=Math.abs(heightOn(other,p)-h)
+   // At deck forks and bends, never cut a rail across another walkable lane.
+   if(other.kind==='path')return gap<.45&&projectSegment(other,p).d<other.width/2-.15
+   return gap<3.3
+  }))return true
  }
  return false
 }

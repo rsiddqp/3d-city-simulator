@@ -1,3 +1,4 @@
+import {halfWidth,sections,walkerDistance,lookoutCutout} from './evan-walker'
 import {Guardrails} from './guardrails'
 import {corridor,lettering,swanstonOrigin} from './swanston'
 import {precinctOrigin} from './precinct-steps'
@@ -190,11 +191,12 @@ function joinNormal(joints:Map<string,Joint[]>,r:StreetSegment,start:boolean,nor
 function drawSpan(b:Record<string,Batch>,r:StreetSegment,a:THREE.Vector3,c:THREE.Vector3,origin:Location,inLane:ReturnType<typeof laneIndex>,joints:Map<string,Joint[]>,guards:Guardrails,surveyedRoad?:CityDetail){
  const dir=c.clone().sub(a).normalize(),normal=new THREE.Vector3(-dir.z,0,dir.x)
  const road=r.kind==='road',half=r.width/2+(road?1.8:0)
- const steps=Math.max(2,Math.ceil(r.length/3))
+ const steps=r.walker?sections:Math.max(2,Math.ceil(r.length/3))
  const point=(t:number)=>a.clone().lerp(c,t).setY(deckHeight(r,t*r.length))
  const start=joinNormal(joints,r,true,normal),end=joinNormal(joints,r,false,normal)
  const edge=(p:THREE.Vector3,offset:number,h:number)=>{
   const n=p===first?start:p===last?end:undefined
+  if(r.walker)offset*=halfWidth(p.clone().sub(a).dot(dir)/a.distanceTo(c))/half
   return p.clone().addScaledVector(n??normal,offset).setY(p.y+h)
  }
  const first=point(0),last=point(1)
@@ -232,6 +234,8 @@ function drawSpan(b:Record<string,Batch>,r:StreetSegment,a:THREE.Vector3,c:THREE
    const offset=side*half
    const l=edge(u,offset,0),h=edge(v,offset,0)
    quad(b.curb,l,h,h.clone().setY(h.y-.57),l.clone().setY(l.y-.57))
+   // Leave both banks open across the intersecting riverside trails.
+   if(r.walker&&(i<4||i>=steps-7))continue
    if(railConflict(r,worldPoint(origin,l),worldPoint(origin,h),l.y,h.y,inLane))continue
    if(Math.max(l.y,h.y)<1.8&&surveyedRoad){
     const m=l.clone().lerp(h,.5)
@@ -490,15 +494,22 @@ export class DriveWorld{
    const unique=new Set<string>()
    for(const f of list)for(const p of polygons(f)){
     yield
-    const rings=p.map(r=>converted(r,position)).filter(r=>r.length>=3);if(!rings.length||!polyNear(rings[0],radius))continue
+    const rings=p.filter((ring,i)=>!i||b!==batches.water||!lookoutCutout(ring)).map(r=>converted(r,position)).filter(r=>r.length>=3);if(!rings.length||!polyNear(rings[0],radius))continue
     const k=p[0].map(c=>c.join(',')).sort().join('|');if(unique.has(k))continue;unique.add(k)
     polygonSurface(b,rings,y,white)
    }
   }
   yield* surfaces(data.parks,batches.grass,-.18);yield* surfaces(data.water,batches.water,-.13);yield* surfaces(data.transport.filter(f=>f.properties?.class==='pier'),batches.pier,.018)
+  const walker=data.segments?.some(s=>s.walker)
   if(data.detail)for(const s of data.detail.nearSurfaces(position,radius)){
    yield
    if(s.kind===7)continue
+   // The survey contains a second, flat set of mid-river paving fragments.
+   // Preserve the bank promenades and only remove enclosed deck remnants.
+   if(walker&&s.kind===1&&s.minX>144.9647&&s.maxX<144.9654&&s.poly[0].every(([lng,lat])=>{
+    const {t,d}=walkerDistance({lng,lat})
+    return t>.025&&t<.93&&d<28
+   }))continue
    const rings=s.poly.map(r=>converted(r,position)).filter(r=>r.length>=3)
    if(!rings.length)continue
    const key=['road','sidewalk','curb','bluestone','median','grass','road'][s.kind]
@@ -537,7 +548,7 @@ export class DriveWorld{
   const roads=data.segments??streetSegments(data.transport,position,radius+100)
   const guards=new Guardrails()
   const joints=bridgeJoints(roads)
-  const inLane=laneIndex(roads)
+  const inLane=laneIndex(roads,'decks')
   const joins=new Set<string>()
   for(const r of roads){
    yield

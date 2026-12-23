@@ -1,3 +1,4 @@
+import {lookoutCutout} from './evan-walker'
 import {stepLift} from './precinct-steps'
 import {mountBike,ride,bindDial,type Bike} from './bike'
 import {localTip} from './conversation'
@@ -31,6 +32,7 @@ let avatar: AvatarLayer
 const demos:Record<string,[number,number,number]>={
  flinders:[144.96769,-37.81726,217],federation:[144.96825,-37.818084,70],
  swanston:[144.96427,-37.81021,32],trams:[144.96421,-37.81070,354],
+ walker:[144.9651669,-37.819236,184.4],walkerSouth:[144.965075,-37.820181,4.4],
  southbank:[144.96446,-37.820366,254],crown:[144.95905,-37.822269,237],
  boulevard:[144.964535,-37.822923,298],docklands:[144.941959,-37.819389,64],
  buses:[144.96404,-37.81164,82]
@@ -255,10 +257,10 @@ function blockAt(p: Location,vehicle=false) {
 }
 type WaterArea={poly:number[][][];minX:number;maxX:number;minY:number;maxY:number}
 let waterAreas:WaterArea[]=[],pierAreas:WaterArea[]=[]
-function areaIndex(features:MapGeoJSONFeature[]){
+function areaIndex(features:MapGeoJSONFeature[],water=false){
  const result:WaterArea[]=[]
  for(const f of features){const g=f.geometry,polys=g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[]
-  for(const poly of polys){if(!poly[0]?.length)continue;const xs=poly[0].map(c=>c[0]),ys=poly[0].map(c=>c[1]);result.push({poly,minX:Math.min(...xs),maxX:Math.max(...xs),minY:Math.min(...ys),maxY:Math.max(...ys)})}
+  for(const rings of polys){if(!rings[0]?.length)continue;const poly=water?rings.filter((ring,i)=>!i||!lookoutCutout(ring)):rings;const xs=poly[0].map(c=>c[0]),ys=poly[0].map(c=>c[1]);result.push({poly,minX:Math.min(...xs),maxX:Math.max(...xs),minY:Math.min(...ys),maxY:Math.max(...ys)})}
  }
  return result
 }
@@ -293,7 +295,7 @@ function* refreshGeography(anchor:Location):Generator<void,void,void>{
   yield
   const transport=map.querySourceFeatures('openmaptiles',{sourceLayer:'transportation'});if(!transport.length)return
   yield
-  const water=map.querySourceFeatures('openmaptiles',{sourceLayer:'water'}),nextWater=areaIndex(water),nextPiers=areaIndex(transport.filter(f=>f.properties?.class==='pier'))
+  const water=map.querySourceFeatures('openmaptiles',{sourceLayer:'water'}),nextWater=areaIndex(water,true),nextPiers=areaIndex(transport.filter(f=>f.properties?.class==='pier'))
   yield
   const parks=[...map.querySourceFeatures('openmaptiles',{sourceLayer:'park'}),...map.querySourceFeatures('openmaptiles',{sourceLayer:'landcover'}).filter(f=>['grass','wood'].includes(String(f.properties?.class)))]
   const nextRoads=streetSegments(transport,anchor,700)
