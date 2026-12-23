@@ -1,3 +1,4 @@
+import {physicalWays,trackOffset} from './western-crossings'
 import {ridge} from './roof'
 import {halfWidth,sections,walkerDistance,lookoutCutout} from './evan-walker'
 import {Guardrails} from './guardrails'
@@ -220,7 +221,13 @@ function drawSpan(b:Record<string,Batch>,r:StreetSegment,a:THREE.Vector3,c:THREE
   if(r.cycle)for(const side of [-1,1])ribbon(b.cycle,u,v,.14,r.profile?.shared?-.031:-.081,side*(half-.38))
   if(road){
    ribbon(b.road,u,v,r.width,-.075,0,3)
-   if(r.width>=8&&i%3===1)ribbon(b.paint,u,v,.115,-.057)
+   if(r.profile?.crossing==='collins'){
+    for(const side of [-1,1]){
+     for(const rail of [-.66,.66])ribbon(b.rail,u,v,.115,-.045,trackOffset+side*1.75+rail)
+     ribbon(b.wire,u,v,.065,5.4,trackOffset+side*1.75)
+     if(i%3===1)ribbon(b.paint,u,v,.115,-.057,side*6.7)
+    }
+   }else if(r.width>=8&&i%3===1)ribbon(b.paint,u,v,.115,-.057)
   }
   if(road&&Math.min(u.y,v.y)>1.25){
    // Longitudinal girders follow the slope under the slab.
@@ -355,7 +362,7 @@ export class DriveWorld{
   // travelling far enough to trigger normal terrain streaming.
   if(!force&&!this.needsRefresh(position)&&performance.now()-this.lastBuild<60000){
    const changed=data.segments?.some(s=>{
-    if(!s.bridge)return false
+    if(!s.bridge||s.profile?.crossing&&this.builtSpans.has('deck/'+s.profile.crossing))return false
     const old=this.builtSpans.get(s.key)
     if(old&&[0,.5,1].every(t=>Math.abs(deckHeight(s,s.length*t)-deckHeight(old,old.length*t))<.03))return false
     return segmentNear(local(position,s.a),local(position,s.b),260)
@@ -588,7 +595,7 @@ export class DriveWorld{
     if(m){m.name=park.id;plazas.add(m)}
    }
   }
-  const roads=data.segments??streetSegments(data.transport,position,radius+100)
+  const roads=physicalWays(data.segments??streetSegments(data.transport,position,radius+100))
   const guards=new Guardrails()
   const joints=bridgeJoints(roads)
   const inLane=laneIndex(roads,'decks')

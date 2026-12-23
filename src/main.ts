@@ -1,3 +1,4 @@
+import {physicalWays} from './western-crossings'
 import {slope,along} from './relief'
 import {lookoutCutout} from './evan-walker'
 import {stepLift} from './precinct-steps'
@@ -33,6 +34,7 @@ let avatar: AvatarLayer
 const demos:Record<string,[number,number,number]>={
  flinders:[144.96769,-37.81726,217],federation:[144.96825,-37.818084,70],
  swanston:[144.96427,-37.81021,32],trams:[144.96421,-37.81070,354],
+ batman:[144.953030,-37.819463,249.8],southerncross:[144.952782,-37.817217,250.2],
  spencer:[144.948702,-37.813835,249.7],latrobe:[144.95417,-37.81227,70],library:[144.96417,-37.81010,66],
  stadium:[144.94572,-37.81712,56],arts:[144.96769,-37.81887,168],
  walker:[144.9651669,-37.819236,184.4],walkerSouth:[144.965075,-37.820181,4.4],
@@ -325,7 +327,7 @@ function* refreshGeography(anchor:Location):Generator<void,void,void>{
   const spawning=!worldData.transport.length
   buildings=next;footprintCells=cells;roads=nextRoads;waterAreas=nextWater;pierAreas=nextPiers
   worldData={buildings,transport,segments:nextRoads,detail:cityDetail,water,parks}
-  if(!avatar.nativeDriving)syncDecks(roads.filter(s=>s.bridge),spawning)
+  if(!avatar.nativeDriving)syncDecks(physicalWays(roads.filter(s=>s.bridge)),spawning)
   avatar.refreshDriving(worldData)
   if(!avatar.nativeDriving&&!rendererFailed)startDriveView()
   yield

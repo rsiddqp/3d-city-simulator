@@ -1,3 +1,4 @@
+import {alignWesternCrossings,stationLanding,type Crossing} from './western-crossings.ts'
 import {halfWidth} from './evan-walker.ts'
 import {laneIndex} from './driving.ts'
 import type {Location} from './geo.ts'
@@ -5,7 +6,7 @@ import type {StreetSegment} from './traffic.ts'
 
 // OpenMapTiles layer is an ordering, not a height. Estimate one clearance
 // per layer and limit the approach grade on short spans.
-export type Profile={start:number;end:number;limit:number;crest:number;shared?:boolean;scale?:number;capA?:number;capB?:number;flush?:[number,number][]}
+export type Profile={crossing?:Crossing;start:number;end:number;limit:number;crest:number;shared?:boolean;scale?:number;capA?:number;capB?:number;flush?:[number,number][]}
 type Node={cost:number;cap:number;crest?:number;edges:{to:Node;length:number}[]}
 export function gradeBridges(segments:StreetSegment[]){
  const nodes=new Map<string,Node>()
@@ -21,6 +22,7 @@ export function gradeBridges(segments:StreetSegment[]){
  const spans=segments.filter(s=>s.bridge)
  for(const s of spans){
   const a=node(s,s.a),b=node(s,s.b)
+  if(s.kind==="path"){if(stationLanding(s.a))a.cost=0;if(stationLanding(s.b))b.cost=0}
   a.edges.push({to:b,length:s.length})
   b.edges.push({to:a,length:s.length})
  }
@@ -104,6 +106,7 @@ export function gradeBridges(segments:StreetSegment[]){
   s.profile!.capB=node(s,s.b).cap
  }
  shareCrossSections(spans)
+ alignWesternCrossings(spans)
 }
 
 // Tiles describe separate lanes of a single viaduct as independent ways.

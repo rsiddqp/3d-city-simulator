@@ -1,3 +1,4 @@
+import {stationEdge} from './western-crossings.ts'
 import type {MapGeoJSONFeature} from 'maplibre-gl'
 import {inPolygon,type Location} from './geo.ts'
 type Ring=number[][]
@@ -63,6 +64,7 @@ export class CityDetail{
   const boxes:ReturnType<typeof bbox>[]=[]
   for(const [id,base,height,roof,rings] of raw.buildings){
    const poly=decode(rings)
+   if(id===812676&&(base===0||base===5&&height===8.3))poly[0]=stationEdge(poly[0])
    let landmark=''
    const b=bbox(poly),x=(b.minX+b.maxX)*.5,y=(b.minY+b.maxY)*.5
    if(id===804817)landmark='station'
