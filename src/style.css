@@ -202,3 +202,18 @@
 @media(max-width:850px){#app.cycling .location,#app.cycling .wiki-panel.collapsed .eyebrow,#app.cycling .wiki-panel.collapsed h2{display:none}#app.cycling .wiki-panel.collapsed{top:65px;right:10px}#app.cycling .wiki-panel:not(.collapsed){top:65px}}
 @media(min-width:851px) and (max-width:1100px){#app .top-actions .status,#app .brand div{display:none}}
 @media(min-width:851px) and (pointer:fine){#bike-dial{width:116px;opacity:.7}#bike-dial:hover{opacity:1}}
+
+/* Holding a steering control and brushing a HUD label must stay in game. */
+@media (any-pointer:coarse), (max-width:850px){
+ #app,#app *{
+  -webkit-touch-callout:none;
+  -webkit-user-select:none;
+  user-select:none;
+ }
+ #app :is(input,textarea,[contenteditable="true"]){
+  -webkit-user-select:text;
+  user-select:text;
+  -webkit-touch-callout:default;
+ }
+ #app :is(.touch-controls,#bike-dial,#drive-viewport),#app .touch-controls *{touch-action:none}
+}

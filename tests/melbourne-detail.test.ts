@@ -73,3 +73,15 @@ test('pitched roofs stay within their surveyed envelope and reject concave rings
  }
  assert.equal(ridge([...ring,{x:4,y:4}],2,5),undefined)
 })
+
+test('Flagstaff roof levels join their support and streaming retains complete buildings',()=>{
+ const parts=(id:number)=>detail.buildings.filter(f=>f.properties.structure_id===id)
+ for(const [id,top,base] of [[803383,9,6],[807751,11.5,0],[818226,13,0],[812052,43.5,40.5],[801700,61.5,32.5],[810469,14.5,0],[813237,6.5,0],[812617,95.7,87.8],[807569,40,0]]){
+  assert.equal(parts(id).find(f=>f.properties.render_height===top)?.properties.render_min_height,base)
+ }
+ for(const radius of [110,280,435,570]){
+  const visible=detail.completeBuildings(FLAGSTAFF_START,radius)
+  const ids=new Set(visible.map(f=>f.properties.structure_id))
+  assert.equal(new Set(visible).size,detail.buildings.filter(f=>ids.has(f.properties.structure_id)).length)
+ }
+})

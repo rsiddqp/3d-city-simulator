@@ -147,7 +147,12 @@ export class DistrictLandmarks{
   const marker={lng:144.953733,lat:-37.81065}
   b.box(marker,.13,2.7,.26,2.7,0x9a9485);b.box(marker,.52,1.75,.52,1.75,0xb9ad95);b.cyl(marker,1.48,.30,.49,1.55,0xcac0a5,8);b.cyl(marker,2.39,.11,.38,.40,0xcac0a5,8)
   b.box(move(marker,90,.49),.65,.035,.45,.66,0x74624d)
-  const entrance={lng:144.95553,lat:-37.81041};b.cyl(move(entrance,90,1),.82,.055,.075,1.64,0x333b32);b.cyl(move(entrance,270,1),.82,.055,.075,1.64,0x333b32);b.sign(entrance,1.41,2.1,.52,'Flagstaff Gardens',0)
+  // Face arriving players and keep both posts on the verge.
+  const entrance={lng:144.95548,lat:-37.810441}
+  for(const side of [-1,1])b.cyl(move(entrance,155,side*1.05),.87,.055,.075,1.74,0x333b32)
+  b.box(entrance,1.47,2.47,.72,.105,0x263e32,-115)
+  b.sign(move(entrance,65,.07),1.47,2.4,.65,'Flagstaff Gardens',-115)
+  b.sign(move(entrance,245,.07),1.47,2.4,.65,'Flagstaff Gardens',65)
   const benches=[{lng:144.95531,lat:-37.810344},{lng:144.95487,lat:-37.81046},{lng:144.95441,lat:-37.81116},{lng:144.95422,lat:-37.81067},{lng:144.95483,lat:-37.80982},{lng:144.95465,lat:-37.81132}]
   for(const [i,p] of benches.entries()){
    const h=i%2?30:100

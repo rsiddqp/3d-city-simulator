@@ -873,6 +873,14 @@ async function talk(){
 }
 function switchCamera(){wideView=!wideView;$('camera-btn').innerHTML=wideView?'◉ <span>Wide</span>':'◉ <span>Close</span>';notice(wideView?'Wide camera':'Close camera');follow()}
 function installControls() {
+  const touchScreen=matchMedia('(any-pointer:coarse), (max-width:850px)')
+  const protectGame=(event:Event)=>{
+    if(!touchScreen.matches||!(event.target instanceof Element))return
+    if(event.target.closest('input,textarea,[contenteditable="true"]'))return
+    if(event.type==='contextmenu'&&event.target.closest('a[href]'))return
+    event.preventDefault()
+  }
+  for(const name of ['selectstart','contextmenu','dragstart'])$('app').addEventListener(name,protectGame,true)
   window.addEventListener('drive-renderer-lost',()=>{clearBike();rendererFailed=true;stopDriveView();$('drive-quality').hidden=true;follow();notice('Graphics reset · switched to map renderer')})
   $('drive-quality').addEventListener('click',()=>{const mode=avatar?.cycleDriveQuality();if(mode)$('drive-quality').textContent='Quality: '+mode})
 

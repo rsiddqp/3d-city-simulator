@@ -1,3 +1,4 @@
+import {supportedBase} from './building-support.ts'
 import {stationEdge} from './western-crossings.ts'
 import type {MapGeoJSONFeature} from 'maplibre-gl'
 import {inPolygon,type Location} from './geo.ts'
@@ -55,6 +56,7 @@ export class CityDetail{
  readonly signals:SignalSite[]
  readonly bounds:Packed['bounds']
  private index:SurfaceIndex
+ private parts=new Map<number,MapGeoJSONFeature[]>()
  private structures:SpatialIndex<MapGeoJSONFeature>
  readonly terrain?:number[]
  constructor(raw:Packed){
@@ -72,7 +74,23 @@ export class CityDetail{
    else if(x>144.96765&&x<144.9705&&y< -37.81740&&y> -37.81840)landmark='federation'
    else if(id===815722||id===809217)landmark='heritage'
    const feature={type:'Feature',geometry:{type:'Polygon',coordinates:poly},properties:{render_height:height,render_min_height:base,roof_type:roof,structure_id:id,landmark,measured:true}} as unknown as MapGeoJSONFeature
+   const group=this.parts.get(id)??[]
+   group.push(feature);this.parts.set(id,group)
    this.buildings.push(feature);boxes.push(b)
+  }
+  const byFeature=new Map(this.buildings.map((f,i)=>[f,boxes[i]]))
+  for(const [id,group] of this.parts)for(const f of group){
+   const p=f.properties,b=byFeature.get(f)!
+   let below=0
+   for(const other of group){
+    if(other===f)continue
+    const q=other.properties,c=byFeature.get(other)!
+    if(c.maxX<=b.minX||c.minX>=b.maxX||c.maxY<=b.minY||c.minY>=b.maxY)continue
+    if(q.render_min_height<p.render_min_height)below=Math.max(below,q.render_height)
+    // A pitched roof must never replace the bearing surface of a tower.
+    if(q.render_min_height>=p.render_height-.05)p.supports_upper=true
+   }
+   p.render_min_height=supportedBase(id,p.render_min_height,p.render_height,below)
   }
   for(const [kind,rings] of raw.surfaces){const poly=decode(rings);this.surfaces.push({kind,poly,...bbox(poly)})}
   this.structures=new SpatialIndex(this.buildings,(_,i)=>boxes[i])
@@ -88,13 +106,21 @@ export class CityDetail{
  road(p:Location){return this.index.at(p,[0,6])}
  nearSurfaces(p:Location,radius:number){return this.index.near(p,radius)}
  nearBuildings(p:Location,radius:number){return this.structures.near(p,radius)}
+ // Retain source order within each structure and include the podium even
+ // when only its far edge or a cantilever crosses the streaming boundary.
+ completeBuildings(p:Location,radius:number){
+  const ids=new Set(this.nearBuildings(p,radius).map(f=>f.properties.structure_id))
+  const result:MapGeoJSONFeature[]=[]
+  for(const id of ids)for(const part of this.parts.get(id)!)result.push(part)
+  return result
+ }
  mergeBuildings(features:MapGeoJSONFeature[],p:Location){
   const x=850/88000,y=850/111195
   const fallback=features.flatMap(f=>{
    const g=f.geometry,polys=g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[]
    return polys.filter(poly=>{if(!poly?.[0]?.length)return false;const b=bbox(poly);return b.minX<p.lng+x&&b.maxX>p.lng-x&&b.minY<p.lat+y&&b.maxY>p.lat-y&&!this.covers({lng:(b.minX+b.maxX)/2,lat:(b.minY+b.maxY)/2})}).map(poly=>({...f,geometry:{type:'Polygon',coordinates:poly}} as MapGeoJSONFeature))
   })
-  return [...this.nearBuildings(p,850),...fallback]
+  return [...this.completeBuildings(p,850),...fallback]
  }
 }
 export async function loadCityDetail(){

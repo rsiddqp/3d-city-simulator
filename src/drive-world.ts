@@ -386,7 +386,8 @@ export class DriveWorld{
   const centre=local(position,precinctOrigin)
   const ids=new Set<number>()
   let station=false,square=false
-  for(const f of data.buildings){
+  const buildings=data.detail?[...data.detail.completeBuildings(position,radius),...data.buildings.filter(f=>!f.properties?.measured)]:data.buildings
+  for(const f of buildings){
    yield
    if(f.properties?.hide_3d===true)continue
    // These two measured sections intersect elevated road decks in the
@@ -401,7 +402,7 @@ export class DriveWorld{
    if(structure===812676&&((base===0&&h===5)||(base===5&&h===8.3)||(base===8.3&&h===17.6)))continue
    for(const poly of polygons(f)){
     const rings=poly.map(r=>converted(r,position)).filter(r=>r.length>=3)
-    if(!rings.length||!polyNear(rings[0],radius))continue
+    if(!rings.length||(!measured&&!polyNear(rings[0],radius)))continue
     const key=poly[0].map(c=>c.map(x=>x.toFixed(6)).join(',')).sort().join('|')+':'+h
     if(seen.has(key))continue;seen.add(key)
     if(structure)ids.add(structure)
@@ -419,7 +420,7 @@ export class DriveWorld{
     let top=h
     const outer=rings[0],center=outer.reduce((sum,v)=>sum.add(v),new THREE.Vector2()).multiplyScalar(1/outer.length)
     const extent=outer.reduce((v,q)=>Math.max(v,q.distanceTo(center)),0)
-    const pitch=rings.length===1&&extent<65&&h<80?ridge(outer,Number(f.properties?.roof_type),h-base):undefined
+    const pitch=!f.properties?.supports_upper&&rings.length===1&&extent<65&&h<80?ridge(outer,Number(f.properties?.roof_type),h-base):undefined
     const stationDome=landmark==='station'&&base>19&&h>35&&extent<14
     const cathedralSpire=landmark==='cathedral'&&base>25&&extent<14&&(h>65||center.y>local(position,{lng:144.9677,lat:-37.8169}).z)
     const stationRoof=landmark==='station'&&base>19&&h-base>3&&extent<17
