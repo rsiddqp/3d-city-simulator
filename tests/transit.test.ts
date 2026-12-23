@@ -69,3 +69,44 @@ test('a pedestrian steps aside for an approaching rider but stays on a separate 
   else assert.equal(lateral,0)
  }
 })
+
+const crossing:Feed={
+ first:'2026-12-22',stops:[],
+ lines:[[3,'86',[0,-1138,0,2000,1138,0]],[3,'6',[0,0,-900,2000,0,900]]],
+ runs:[[0,'East',[0,0,0,2000,40,40],1,[43200]],[1,'North',[0,0,0,2000,40,40],1,[43200]]]
+}
+const centre={lng:144.96,lat:-37.81}
+test('simultaneous crossing trams wait for rear clearance and both leave',t=>{
+ let now=Date.parse('2026-12-22T01:00:00Z')
+ t.mock.method(Date,'now',()=>now)
+ const table=new Timetable(crossing)
+ for(let i=0;i<300;i++){
+  now+=150;table.update(centre,[],.15,8)
+  const [a,b]=table.units.values()
+  assert.ok(a&&b)
+  assert.ok(distance(a,centre)>11.4||distance(b,centre)>11.4)
+ }
+ assert.ok([...table.units.values()].every(u=>u.along>1900))
+})
+test('coincident timetable spawns queue along the track and resume after a blockage',t=>{
+ let now=Date.parse('2026-12-22T01:00:20Z')
+ t.mock.method(Date,'now',()=>now)
+ const table=new Timetable({...crossing,runs:['A','B','C'].map(name=>[0,name,[0,0,0,2000,40,40],1,[43200]])})
+ const start=move(centre,90,17)
+ for(let i=0;i<240;i++){
+  table.update(start,[],.15,i<50?0:8)
+  const [a,b,c]=table.units.values()
+  assert.ok(distance(a,b)>20&&distance(b,c)>20)
+  now+=150
+ }
+ assert.ok([...table.units.values()].every(u=>u.along>1350))
+})
+test('a blocked platform at the first point delays the second spawn',t=>{
+ let now=Date.parse('2026-12-22T01:00:00Z')
+ t.mock.method(Date,'now',()=>now)
+ const table=new Timetable({...crossing,runs:['A','B'].map(name=>[0,name,[0,0,0,2000,40,40],1,[43200]])})
+ table.update(centre,[],.1,0)
+ assert.equal(table.units.size,1)
+ for(let i=0;i<100;i++){now+=100;table.update(centre,[],.1,0)}
+ assert.equal(table.units.size,2)
+})

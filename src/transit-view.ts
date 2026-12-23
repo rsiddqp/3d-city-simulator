@@ -1,6 +1,6 @@
 import * as T from 'three'
 import {distance,move,type Location} from './geo.ts'
-import {align,shapePoint,type Stop,type Pose,type Timetable} from './transit.ts'
+import {align,sectionPose,type Stop,type Pose,type Timetable} from './transit.ts'
 import type {StreetSegment} from './traffic.ts'
 
 type Place=(name:string,x:number,y:number,z:number,angle:number,rx:number,rz:number,color:number,sx:number,sy:number,sz:number)=>void
@@ -82,12 +82,11 @@ export class TransitView{
    }
   }
   for(const u of table.units.values()){
-   const {bus,route,head,path}=u.service,d=distance(p,u)
+   const {bus,route,head}=u.service,d=distance(p,u)
    if(d>305)continue
    const tint=bus?orange:green
    for(const index of bus?[0]:[-1,1]){
-    const sample=index&&shapePoint(path,u.along+index*49)
-    const pos=sample?align(sample,roads,false):{...u,...move(u,u.heading,index*4.9)}
+    const pos=index?sectionPose(u,index,roads):u
     const {box,sign}=frame(pos),len=bus?12:9.55,end=len/2
     box(0,1.69,0,2.46,2.68,len,white)
     box(0,2.02,0,2.5,1.18,len+.06,glass)

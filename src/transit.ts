@@ -80,8 +80,130 @@ export function align(p:Location&{heading:number},roads:StreetSegment[],bus:bool
  }
  return point
 }
-export type Unit=Pose&{service:Service,along:number,speed:number}
+export type Unit=Pose&{service:Service,along:number,speed:number,shift?:number}
+const half=(u:Unit)=>u.service.bus?6:10
+const radians=Math.PI/180
+// Distances to the near and far edges of the shared track space. Include
+// both ends of each vehicle so the rear must clear before traffic resumes.
+function conflict(a:Unit,b:Unit){
+ if(Math.abs(a.lift-b.lift)>2)return
+ const x=(b.lng-a.lng)*87837,y=(b.lat-a.lat)*111195
+ if(Math.abs(x)>70||Math.abs(y)>70)return
+ const h=a.heading*radians,k=b.heading*radians
+ const along=x*Math.sin(h)+y*Math.cos(h),side=x*Math.cos(h)-y*Math.sin(h)
+ const sin=Math.sin(k-h),cos=Math.cos(k-h)
+ if(Math.abs(sin)<.34){
+  if(Math.abs(side)>2.85||cos<0)return
+  const gap=half(a)+half(b)+2
+  return {parallel:true,first:along-gap,second:-along-gap}
+ }
+ const v=-side/sin,u=along+v*cos
+ const margin=1.55*(1+Math.abs(cos))/Math.abs(sin)+1
+ const da=half(a)+margin,db=half(b)+margin
+ if(u< -da||v< -db)return
+ return {parallel:false,first:u-da,second:v-db}
+}
+
+// Some GTFS termini give both directions the same centreline. Keep left
+// only where the two directions have insufficient clearance.
+function separation(a:Unit,b:Unit){
+ if(a.service.bus||b.service.bus||Math.abs(a.lift-b.lift)>2)return 0
+ const x=(b.lng-a.lng)*87837,y=(b.lat-a.lat)*111195
+ if(x*x+y*y>42*42)return 0
+ const h=a.heading*radians,k=b.heading*radians
+ if(Math.cos(k-h)>-.92)return 0
+ const forward=x*Math.sin(h)+y*Math.cos(h)
+ const lateral=x*Math.cos(h)-y*Math.sin(h)
+ const centre=lateral-(a.shift??0)-(b.shift??0)
+ if(Math.abs(centre)>4.6)return 0
+ // A turning end section sweeps wider than a straight one.
+ let width=3.15
+ for(const delta of [-72,72]){
+  const end=shapePoint(a.service.path,a.along+delta)
+  if(end)width=Math.max(width,Math.min(4.6,3.15+10*Math.abs(Math.sin(end.heading*radians-h))))
+ }
+ const blend=Math.min(1,Math.max(0,(42-Math.abs(forward))/19))
+ return Math.min(1.65,Math.max(0,(width-centre)/2))*blend
+}
+export function sectionPose(u:Unit,index:number,roads:StreetSegment[]){
+ const pt=shapePoint(u.service.path,u.along+index*49)
+ if(!pt)return {...u,...move(u,u.heading,index*4.9)}
+ // Orient the car along its wheelbase, rather than a single tiny shape segment.
+ const front=shapePoint(u.service.path,u.along+index*49+42)
+ const rear=shapePoint(u.service.path,u.along+index*49-42)
+ const q=align(pt,roads,false)
+ if(front&&rear)q.heading=Math.atan2((front.lng-rear.lng)*.79,front.lat-rear.lat)/radians
+ return u.shift?{...q,...move(q,q.heading-90,u.shift)}:q
+}
+
+// A leader on a bend may already be outside the follower's forward cone.
+// Check its position along the upcoming route before treating it as a crossing.
+function following(a:Unit,b:Unit){
+ const gap=half(a)+half(b)+2
+ for(let d=4;d<=40;d+=4){
+  const q=shapePoint(a.service.path,a.along+d*10)
+  if(!q)break
+  const dx=(b.lng-q.lng)*87837,dy=(b.lat-q.lat)*111195
+  if(dx*dx+dy*dy>16)continue
+  const h=q.heading*radians
+  if(Math.cos(h-b.heading*radians)<.7||Math.abs(dx*Math.cos(h)-dy*Math.sin(h))>2.8)continue
+  return d+dx*Math.sin(h)+dy*Math.cos(h)-gap
+ }
+}
+
+function occupied(unit:Unit,others:Iterable<Unit>){
+ for(const other of others){
+  if(Math.abs(unit.lift-other.lift)<=2&&Math.cos((unit.heading-other.heading)*radians)<-.92){
+   const x=(other.lng-unit.lng)*87837,y=(other.lat-unit.lat)*111195,h=unit.heading*radians
+   if(Math.abs(x*Math.cos(h)-y*Math.sin(h))<2.85&&Math.abs(x*Math.sin(h)+y*Math.cos(h))<half(unit)+half(other)+2)return true
+  }
+  const c=conflict(unit,other)
+  if(c&&c.first<0&&c.second<0)return true
+ }
+ return false
+}
+
+// Solve all pairs from one frame snapshot. A train already in the crossing
+// gets priority. Keep the grant while approaching instead of alternating each tick.
+function clearances(units:Unit[],grants:Map<Unit,Set<Unit>>){
+ const limits=new Map<Unit,number>()
+ const limit=(u:Unit,d:number)=>limits.set(u,Math.min(limits.get(u)??Infinity,Math.max(0,d)))
+ const next=new Map<Unit,Set<Unit>>()
+ for(let i=0;i<units.length;i++)for(let j=i+1;j<units.length;j++){
+  const a=units[i],b=units[j]
+  if(Math.abs(a.lift-b.lift)>2)continue
+  const dx=(b.lng-a.lng)*87837,dy=(b.lat-a.lat)*111195
+  if(dx*dx+dy*dy<42*42&&Math.cos((a.heading-b.heading)*radians)>.45){
+   const ahead=dx*Math.sin(a.heading*radians)+dy*Math.cos(a.heading*radians)>0
+   const gap=ahead?following(a,b):following(b,a)
+   if(gap!==undefined){limit(ahead?a:b,gap);continue}
+  }
+  const c=conflict(a,b)
+  if(!c)continue
+  const {first:x,second:y}=c
+  if(c.parallel){
+   if(x>y)limit(a,x)
+   else limit(b,y)
+   continue
+  }
+  if(Math.max(x,y)>36)continue
+  const insideA=x<=0,insideB=y<=0
+  const aFirst=insideA!==insideB?insideA:
+   grants.get(a)?.has(b)?true:grants.get(b)?.has(a)?false:
+   x/Math.max(a.speed,2)<=y/Math.max(b.speed,2)
+  const first=aFirst?a:b,second=aFirst?b:a
+  let waiting=next.get(first)
+  if(!waiting)next.set(first,waiting=new Set())
+  waiting.add(second)
+  limit(second,(aFirst?y:x)-1.5)
+ }
+ grants.clear()
+ for(const [u,set] of next)grants.set(u,set)
+ return limits
+}
 export class Timetable{
+ private grants=new Map<Unit,Set<Unit>>()
+ private pending=new Map<string,number>()
  units=new Map<string,Unit>()
  private services:Service[]=[]
  representative=false
@@ -98,6 +220,10 @@ export class Timetable{
    if(ms-this.tick>30000)this.units.clear()
    this.representative=day>30||day<0
    this.services=active(this.feed,day,time)
+   if(this.pending.size){
+    const activeIds=new Set(this.services.map(s=>s.id))
+    for(const id of this.pending.keys())if(!activeIds.has(id))this.pending.delete(id)
+   }
    this.now=time;this.tick=ms
   }
   const time=this.now+(ms-this.tick)/1000
@@ -105,11 +231,24 @@ export class Timetable{
    this.refresh=ms
    for(const s of this.services){
     if(this.units.has(s.id))continue
-    const along=progress(s.times,time-s.start,s.bus),pt=shapePoint(s.path,along)
-    if(!pt||distance(pt,p)>360)continue
-    this.units.set(s.id,{...align(pt,roads,s.bus),service:s,along,speed:0})
+    // Trips can share the same minute and platform. Queue a new service
+    // behind the occupied space on its own shape, never on top of a tram.
+    const planned=this.pending.get(s.id)??progress(s.times,time-s.start,s.bus)
+    const entry=shapePoint(s.path,planned)
+    if(!entry||distance(entry,p)>360)continue
+    for(let along=planned;along>=Math.max(s.times[0],planned-850);along-=30){
+     const pt=shapePoint(s.path,along)
+     if(!pt)break
+     const unit={...align(pt,roads,s.bus),service:s,along,speed:0}
+     if(occupied(unit,this.units.values()))continue
+     this.units.set(s.id,unit)
+     this.pending.delete(s.id)
+     break
+    }
+    if(!this.units.has(s.id))this.pending.set(s.id,planned)
    }
   }
+  const limits=clearances([...this.units.values()],this.grants)
   for(const [id,u] of this.units){
    const s=u.service,age=time-s.start
    if(age<0||age>s.times[s.times.length-1]+45||distance(u,p)>400){this.units.delete(id);continue}
@@ -127,12 +266,21 @@ export class Timetable{
     if(Math.abs(actor.p.lng-u.lng)>.0004||Math.abs(actor.p.lat-u.lat)>.00032)continue
     brake(actor.p,actor.lift,(s.bus?6:10)+(actor.car?4:1.6))
    }
-   for(const b of this.units.values())if(b!==u)brake(b,b.lift,(s.bus?6:10)+(b.service.bus?6:10)+2)
+   const available=limits.get(u)??Infinity
+   speed=Math.min(speed,Math.sqrt(6*available))
    u.speed+=Math.max(-5*dt,Math.min(1.65*dt,speed-u.speed))
-   u.along=Math.max(u.along,Math.min(target,u.along+u.speed*dt*10))
+   // Enforce the boundary even on a slow frame or during timetable catch-up.
+   const travel=Math.min(available,u.speed*dt,Math.max(0,(target-u.along)/10))
+   if(dt>0)u.speed=travel/dt
+   u.along+=travel*10
    const pt=shapePoint(s.path,u.along)
    if(!pt){this.units.delete(id);continue}
+   let shift=0
+   if(!s.bus)for(const b of this.units.values())if(b!==u)shift=Math.max(shift,separation(u,b))
+   const old=u.shift??0
+   u.shift=old+Math.max(-dt,Math.min(1.5*dt,shift-old))
    const next=align(pt,roads,s.bus)
+   if(u.shift)Object.assign(next,move(next,next.heading-90,u.shift))
    const blend=Math.min(1-Math.exp(-10*dt),16*dt/Math.max(.001,distance(u,next)))
    u.lng+=(next.lng-u.lng)*blend;u.lat+=(next.lat-u.lat)*blend;u.lift=next.lift
    u.heading+=((next.heading-u.heading+900)%360-180)*blend
