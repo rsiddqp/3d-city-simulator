@@ -1,3 +1,4 @@
+import {slope,along} from './relief'
 import {lookoutCutout} from './evan-walker'
 import {stepLift} from './precinct-steps'
 import {mountBike,ride,bindDial,type Bike} from './bike'
@@ -32,6 +33,8 @@ let avatar: AvatarLayer
 const demos:Record<string,[number,number,number]>={
  flinders:[144.96769,-37.81726,217],federation:[144.96825,-37.818084,70],
  swanston:[144.96427,-37.81021,32],trams:[144.96421,-37.81070,354],
+ spencer:[144.948702,-37.813835,249.7],latrobe:[144.95417,-37.81227,70],library:[144.96417,-37.81010,66],
+ stadium:[144.94572,-37.81712,56],arts:[144.96769,-37.81887,168],
  walker:[144.9651669,-37.819236,184.4],walkerSouth:[144.965075,-37.820181,4.4],
  southbank:[144.96446,-37.820366,254],crown:[144.95905,-37.822269,237],
  boulevard:[144.964535,-37.822923,298],docklands:[144.941959,-37.819389,64],
@@ -148,10 +151,11 @@ let signElements=new Map<string,HTMLButtonElement>()
 let frontageCache=new Map<string,Location>()
 function placeFrontage(p:Place){
  if(p.category==='events')return p.location
+ const shop=avatar?.shopAnchor(p.id);if(shop)return shop
  let anchor=frontageCache.get(p.id)
  if(!anchor){
   const front=navigation?.frontage(p.location)
-  anchor=front&&distance(front,p.location)<32&&!blockAt(front)?front:p.location
+  anchor=(front&&distance(front,p.location)<14&&!blockAt(front)?front:p.location)
   frontageCache.set(p.id,anchor)
  }
  return anchor
@@ -240,7 +244,24 @@ function footBlocked(p:Location){
  if(!floor.deck&&insideArea(p,waterAreas)&&!insideArea(p,pierAreas))return true
  return blockAt(p)
 }
+function terrainGrade(){
+ return surface.deck?0:along(slope(cityDetail?.terrain,position),playerHeading)
+}
+// Switch physics and guardrails with the rendered mesh, never with a
+// partially loaded tile. A relocation onto a bridge starts on its deck.
+function syncDecks(next:StreetSegment[],spawn=false){
+ if(next===decks)return
+ decks=next
+ const prior=surface.deck
+ const same=prior&&decks.find(s=>s.key===prior.key)
+ if(same){
+  surface=sampleSurface([same],position,0,driving,playerHeading,true)??ground
+ }else if(spawn||surface.height>.35||insideArea(position,waterAreas)&&!insideArea(position,pierAreas)){
+  surface=sampleSurface(decks,position,0,driving,playerHeading,true)??ground
+ }
+}
 function applyFloor(){
+ if(avatar.activeDecks)syncDecks(avatar.activeDecks)
  surface=streetFloor(position,playerHeading,driving)??surface
  const lift=cityDetail&&!surface.deck?stepLift(position):0
  avatar.setFloor(surface.height+lift,surface.grade,overhead(decks,position,surface.height),skate?.height??0)
@@ -301,9 +322,10 @@ function* refreshGeography(anchor:Location):Generator<void,void,void>{
   const nextRoads=streetSegments(transport,anchor,700)
   yield
   if(distance(anchor,position)>240){driveDataDirty=true;driveGeoAt=undefined;return}
-  buildings=next;footprintCells=cells;roads=nextRoads;decks=roads.filter(s=>s.bridge);waterAreas=nextWater;pierAreas=nextPiers
+  const spawning=!worldData.transport.length
+  buildings=next;footprintCells=cells;roads=nextRoads;waterAreas=nextWater;pierAreas=nextPiers
   worldData={buildings,transport,segments:nextRoads,detail:cityDetail,water,parks}
-  if((surface.height>0&&!streetFloor(position,playerHeading,driving))||(!surface.deck&&insideArea(position,waterAreas)&&!insideArea(position,pierAreas)))surface=sampleSurface(decks,position,0,driving,playerHeading,true)??ground
+  if(!avatar.nativeDriving)syncDecks(roads.filter(s=>s.bridge),spawning)
   avatar.refreshDriving(worldData)
   if(!avatar.nativeDriving&&!rendererFailed)startDriveView()
   yield
@@ -636,7 +658,7 @@ function startDriveView(){
   $('app').classList.toggle('native-driving',native)
   $('drive-quality').hidden=!native
   if(!native&&worldData.buildings.length){rendererFailed=true;follow()}
-  if(native){avatar.setBike(bike);dataOnlyMap(true);dataCenter=undefined;driveDataDirty=true;follow();avatar.drawDriving(cameraHeading,car?.speed||0,wideView,0,blockAt,0,driving)}
+  if(native){applyFloor();avatar.setBike(bike);dataOnlyMap(true);dataCenter=undefined;driveDataDirty=true;follow();avatar.drawDriving(cameraHeading,car?.speed||0,wideView,0,blockAt,0,driving)}
 }
 function stopDriveView(){
   if(!avatar)return
@@ -714,7 +736,7 @@ function frame(now: number) {
       let remaining=dt
       while(remaining>0){
         const step=Math.min(remaining,1/60);remaining-=step
-        ride(bike,input,step,surface.grade,footBlocked,environment.rain,roughness)
+        ride(bike,input,step,surface.grade+terrainGrade(),footBlocked,environment.rain,roughness)
         position=bike.position;playerHeading=bike.heading
         surface=streetFloor(position,playerHeading,false)??surface
       }

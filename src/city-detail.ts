@@ -3,7 +3,7 @@ import {inPolygon,type Location} from './geo.ts'
 type Ring=number[][]
 export type DetailedSurface={kind:number;poly:Ring[];minX:number;minY:number;maxX:number;maxY:number}
 export type SignalSite={id:string;position:Location;kind:'INT'|'POS';name:string}
-type Packed={version:number;bounds:[number,number,number,number];origin:[number,number];buildings:[number,number,number,number,number[][]][];surfaces:[number,number[][]][];signals:[number,number,number,'INT'|'POS',string][]}
+type Packed={terrain?:number[];version:number;bounds:[number,number,number,number];origin:[number,number];buildings:[number,number,number,number,number[][]][];surfaces:[number,number[][]][];signals:[number,number,number,'INT'|'POS',string][]}
 const key=(x:number,y:number)=>x+':'+y
 const cell=(n:number)=>Math.floor(n*1000)
 function bbox(poly:Ring[]){
@@ -11,15 +11,41 @@ function bbox(poly:Ring[]){
  for(const [x,y] of outer){minX=Math.min(minX,x);minY=Math.min(minY,y);maxX=Math.max(maxX,x);maxY=Math.max(maxY,y)}
  return {minX,minY,maxX,maxY}
 }
-class SurfaceIndex{
- private cells=new Map<string,DetailedSurface[]>()
- constructor(surfaces:DetailedSurface[]){
-  for(const s of surfaces)for(let x=cell(s.minX);x<=cell(s.maxX);x++)for(let y=cell(s.minY);y<=cell(s.maxY);y++){
-   const k=key(x,y),bucket=this.cells.get(k)||[];bucket.push(s);this.cells.set(k,bucket)
-  }
+// Shared buckets for picking, collision and streaming. A feature can
+// span several cells. Emit it once, in source order, even at tile joins.
+class SpatialIndex<T>{
+ private cells=new Map<string,number[]>()
+ private boxes:ReturnType<typeof bbox>[]
+ private marked:Uint8Array
+ protected items:T[]
+ constructor(items:T[],bounds:(item:T,i:number)=>ReturnType<typeof bbox>){
+  this.items=items;this.boxes=items.map(bounds)
+  this.marked=new Uint8Array(items.length)
+  this.boxes.forEach((s,i)=>{
+   for(let x=cell(s.minX);x<=cell(s.maxX);x++)for(let y=cell(s.minY);y<=cell(s.maxY);y++){
+    const k=key(x,y),bucket=this.cells.get(k)||[];bucket.push(i);this.cells.set(k,bucket)
+   }
+  })
  }
+ protected bucket(x:number,y:number){return this.cells.get(key(x,y))||[]}
+ near(p:Location,radius:number){
+  const dx=radius/88000,dy=radius/111195
+  const l=p.lng-dx,r=p.lng+dx,b=p.lat-dy,t=p.lat+dy
+  this.marked.fill(0)
+  for(let x=cell(l);x<=cell(r);x++)for(let y=cell(b);y<=cell(t);y++){
+   for(const i of this.bucket(x,y))this.marked[i]=1
+  }
+  const result:T[]=[]
+  for(let i=this.marked.indexOf(1);i>=0;i=this.marked.indexOf(1,i+1)){
+   const s=this.boxes[i]
+   if(s.minX<r&&s.maxX>l&&s.minY<t&&s.maxY>b)result.push(this.items[i])
+  }
+  return result
+ }
+}
+class SurfaceIndex extends SpatialIndex<DetailedSurface>{
  at(p:Location,types:number[]){
-  return (this.cells.get(key(cell(p.lng),cell(p.lat)))||[]).some(s=>types.includes(s.kind)&&p.lng>=s.minX&&p.lng<=s.maxX&&p.lat>=s.minY&&p.lat<=s.maxY&&inPolygon(p,s.poly))
+  return this.bucket(cell(p.lng),cell(p.lat)).some(i=>{const s=this.items[i];return types.includes(s.kind)&&p.lng>=s.minX&&p.lng<=s.maxX&&p.lat>=s.minY&&p.lat<=s.maxY&&inPolygon(p,s.poly)})
  }
 }
 export class CityDetail{
@@ -28,10 +54,13 @@ export class CityDetail{
  readonly signals:SignalSite[]
  readonly bounds:Packed['bounds']
  private index:SurfaceIndex
- private buildingBounds=new Map<MapGeoJSONFeature,ReturnType<typeof bbox>>()
+ private structures:SpatialIndex<MapGeoJSONFeature>
+ readonly terrain?:number[]
  constructor(raw:Packed){
+  this.terrain=raw.terrain
   this.bounds=raw.bounds
   const decode=(packed:number[][])=>packed.map(r=>{const ring:Ring=[];for(let i=0;i<r.length;i+=2)ring.push([raw.origin[0]+r[i]/1e6,raw.origin[1]+r[i+1]/1e6]);ring.push(ring[0]);return ring})
+  const boxes:ReturnType<typeof bbox>[]=[]
   for(const [id,base,height,roof,rings] of raw.buildings){
    const poly=decode(rings)
    let landmark=''
@@ -41,10 +70,11 @@ export class CityDetail{
    else if(x>144.96765&&x<144.9705&&y< -37.81740&&y> -37.81840)landmark='federation'
    else if(id===815722||id===809217)landmark='heritage'
    const feature={type:'Feature',geometry:{type:'Polygon',coordinates:poly},properties:{render_height:height,render_min_height:base,roof_type:roof,structure_id:id,landmark,measured:true}} as unknown as MapGeoJSONFeature
-   this.buildings.push(feature);this.buildingBounds.set(feature,b)
+   this.buildings.push(feature);boxes.push(b)
   }
   for(const [kind,rings] of raw.surfaces){const poly=decode(rings);this.surfaces.push({kind,poly,...bbox(poly)})}
-  this.index=new SurfaceIndex(this.surfaces)
+  this.structures=new SpatialIndex(this.buildings,(_,i)=>boxes[i])
+  this.index=new SurfaceIndex(this.surfaces,s=>s)
   this.signals=raw.signals.map(([id,lng,lat,kind,name])=>({id:String(id),position:{lng,lat},kind,name}))
  }
  covers(p:Location){return p.lng>=this.bounds[0]+.0001&&p.lat>=this.bounds[1]+.0001&&p.lng<=this.bounds[2]-.0001&&p.lat<=this.bounds[3]-.0001}
@@ -54,14 +84,8 @@ export class CityDetail{
  }
  sidewalk(p:Location){return this.index.at(p,[1])||(!this.index.at(p,[0,6])&&this.index.at(p,[7]))}
  road(p:Location){return this.index.at(p,[0,6])}
- nearSurfaces(p:Location,radius:number){
-  const x=radius/88000,y=radius/111195
-  return this.surfaces.filter(s=>s.minX<p.lng+x&&s.maxX>p.lng-x&&s.minY<p.lat+y&&s.maxY>p.lat-y)
- }
- nearBuildings(p:Location,radius:number){
-  const x=radius/88000,y=radius/111195
-  return this.buildings.filter(f=>{const b=this.buildingBounds.get(f)!;return b.minX<p.lng+x&&b.maxX>p.lng-x&&b.minY<p.lat+y&&b.maxY>p.lat-y})
- }
+ nearSurfaces(p:Location,radius:number){return this.index.near(p,radius)}
+ nearBuildings(p:Location,radius:number){return this.structures.near(p,radius)}
  mergeBuildings(features:MapGeoJSONFeature[],p:Location){
   const x=850/88000,y=850/111195
   const fallback=features.flatMap(f=>{
@@ -73,7 +97,7 @@ export class CityDetail{
 }
 export async function loadCityDetail(){
  try{
-  const response=await fetch(new URL('city-detail.json.gz',document.baseURI),{signal:AbortSignal.timeout(15000)})
+  const response=await fetch(new URL('city-detail.json.gz?v=west1',document.baseURI),{signal:AbortSignal.timeout(15000)})
   if(!response.ok)throw Error('City detail '+response.status)
   const bytes=await response.arrayBuffer(),head=new Uint8Array(bytes,0,Math.min(2,bytes.byteLength))
   const decoded=head[0]===31&&head[1]===139?await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text():new TextDecoder().decode(bytes)

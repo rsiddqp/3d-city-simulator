@@ -4,7 +4,7 @@ plus Victoria DTP's operational signal inventory. Coordinates are quantised
 to 0.1m and simplified for a lightweight browser snapshot. No live signals.
 """
 import csv, gzip, json, math, pathlib, urllib.parse, urllib.request, sys
-B=(144.953,-37.825,144.982,-37.797)
+B=(144.933,-37.832,144.982,-37.797)
 origin=(144.95,-37.83)
 BASE='https://data.melbourne.vic.gov.au/api/explore/v2.1/catalog/datasets/'
 WHERE=f"within(geo_point_2d, geom'POLYGON(({B[0]} {B[1]},{B[2]} {B[1]},{B[2]} {B[3]},{B[0]} {B[3]},{B[0]} {B[1]}))')"
@@ -61,7 +61,7 @@ def main():
         if top<.6 or top>400:continue
         for poly in polygons(r['geo_shape']['geometry']):
             rings=encoded(poly,.38)
-            if rings:bs.append([int(r['structure_id']),round(bottom,1),round(top,1),{'Flat':0,'Gable':1,'Hip':2,'Pyramid':3}.get(r['roof_type'],0),rings])
+            if rings:bs.append([int(r['structure_id']),round(bottom,1),round(top,1),{'Flat':0,'Gable':1,'Hip':2,'Pyramid':3,'Shed':4}.get(r['roof_type'],0),rings])
     for r in surfaces:
         if r['type'] not in types or not r.get('json_geometry'):continue
         k=types[r['type']]
@@ -82,7 +82,31 @@ def main():
             if 144.941<=lng<=144.994 and -37.833<=lat<=-37.795 and r['TYPE'] in ('INT','POS'):
                 signals.append([int(r['SITE_NO']),round(lng,6),round(lat,6),r['TYPE'],r['SITE_NAME']])
         except (ValueError,KeyError):continue
-    out={'version':1,'bounds':B,'origin':origin,'buildings':bs,'surfaces':ss,'signals':signals}
+    # Interpolate one base per structure. Suppress towers on podiums and
+    # basement outliers using a local weighted median before smoothing.
+    import statistics
+    samples={}
+    for r in buildings:
+        if r['footprint_type']!='Structure' or r['structure_min_elevation'] is None:continue
+        level=float(r['structure_min_elevation'])
+        if 0<=level<=65:
+            g=polygons(r['geo_shape']['geometry'])[0][0]
+            samples.setdefault(r['structure_id'],(g[0][0],g[0][1],level))
+    grid={}
+    for x,y,z in samples.values():grid.setdefault((round(x*1000),round(y*1000)),[]).append(z)
+    heights=[]
+    for j in range(36):
+        row=[]
+        for i in range(50):
+            x,y=144933+i,-37832+j
+            pairs=[(statistics.median(grid[x+a,y+b]),1/(1+a*a+b*b)) for a in range(-2,3) for b in range(-2,3) if (x+a,y+b) in grid]
+            value=sum(v*w for v,w in pairs)/sum(w for _,w in pairs) if pairs else 2
+            row.append(value)
+        heights.append(row)
+    for _ in range(2):
+        heights=[[sum(heights[max(0,min(35,j+b))][max(0,min(49,i+a))]*(2-abs(a))*(2-abs(b)) for a in (-1,0,1) for b in (-1,0,1))/16 for i in range(50)] for j in range(36)]
+    terrain=[round(z*10) for row in heights for z in row]
+    out={'terrain':terrain,'version':1,'bounds':B,'origin':origin,'buildings':bs,'surfaces':ss,'signals':signals}
     dst=pathlib.Path(__file__).resolve().parents[1]/'public/city-detail.json.gz'
     dst.write_bytes(gzip.compress(json.dumps(out,separators=(',',':')).encode(),compresslevel=9,mtime=0))
     print(f'{len(bs)} building parts, {len(ss)} street polygons, {len(signals)} signals, {dst.stat().st_size} bytes')

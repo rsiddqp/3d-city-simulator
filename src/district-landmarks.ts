@@ -5,13 +5,16 @@ import {distance,move,type Location} from './geo'
  * models. Boats are illustrative and moored, not live vessel positions. */
 type District={anchor:Location;group:THREE.Group;build:()=>void;built:boolean}
 type Part={geometry:THREE.BufferGeometry;material:THREE.Material}
-const xy=(a:Location,p:Location)=>[(p.lng-a.lng)*88000,-(p.lat-a.lat)*111195]
+const xy=(a:Location,p:Location)=>[(p.lng-a.lng)*111195*Math.cos(a.lat*Math.PI/180),-(p.lat-a.lat)*111195]
 export class DistrictLandmarks{
  readonly group=new THREE.Group()
  private districts:District[]=[]
  private illuminated:THREE.MeshStandardMaterial[]=[]
  private night=0
  constructor(){
+  this.register({lng:144.947593,lat:-37.816495},d=>this.stadium(d))
+  this.register({lng:144.968425,lat:-37.821463},d=>this.arts(d))
+  this.register({lng:144.965196,lat:-37.809804},d=>this.readingRoom(d))
   this.register({lng:144.9547,lat:-37.81065},d=>this.gardens(d))
   this.register({lng:144.9528,lat:-37.8176},d=>this.station(d))
   this.register({lng:144.9435,lat:-37.8173},d=>this.harbour(d))
@@ -43,9 +46,16 @@ export class DistrictLandmarks{
    const canvas=document.createElement('canvas');canvas.width=512;canvas.height=128;const ctx=canvas.getContext('2d')!
    ctx.fillStyle=bg;ctx.fillRect(0,0,512,128);ctx.strokeStyle='#dce4d9';ctx.lineWidth=4;ctx.strokeRect(6,6,500,116);ctx.font='bold 44px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#fff';ctx.fillText(title,256,65,472)
    const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace
-   const mesh=new THREE.Mesh(new THREE.PlaneGeometry(width,height),new THREE.MeshBasicMaterial({map:texture,side:THREE.DoubleSide}));const [x,z]=xy(d.anchor,p);mesh.position.set(x,y,z);mesh.rotation.y=-heading*Math.PI/180;d.group.add(mesh)
+   const mesh=new THREE.Mesh(new THREE.PlaneGeometry(width,height),new THREE.MeshBasicMaterial({map:texture,side:THREE.FrontSide}));const [x,z]=xy(d.anchor,p);mesh.position.set(x,y,z);mesh.rotation.y=-heading*Math.PI/180;d.group.add(mesh)
   }
-  return {part,box,cyl,sign,finish:()=>{
+  const beam=(a:THREE.Vector3,c:THREE.Vector3,r:number,color:number,glow=false)=>{
+   const axis=c.clone().sub(a),mid=a.clone().lerp(c,.5)
+   const g=new THREE.CylinderGeometry(r,r,axis.length(),5)
+   g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),axis.normalize()))
+   g.translate(mid.x,mid.y,mid.z)
+   parts.push({geometry:g,material:mat(color,glow)})
+  }
+  return {part,box,cyl,sign,beam,finish:()=>{
    for(const m of materials.values()){const gs=parts.filter(p=>p.material===m).map(p=>p.geometry);if(!gs.length)continue
     // Normalise indexed/nonindexed geometry before merging.
     const normalized=gs.map(g=>g.index?g.toNonIndexed():g);const merged=mergeGeometries(normalized,false)
@@ -53,6 +63,73 @@ export class DistrictLandmarks{
     for(const g of new Set([...gs,...normalized]))g.dispose()
    }
   }}
+ }
+ private arts(d:District){
+  const b=this.builder(d),p=d.anchor,steel=0xc8d6de
+  // Sixteen tapered legs with alternating helices and narrowing collars.
+  const levels=[[29.6,11.8],[36,10],[43,7],[52,4.7],[64,3.2],[79,2.3],[96,1.6],[113,1.1],[130,.68],[144,.27],[150,.06]]
+  const node=(j:number,k:number)=>{
+   const [y,r]=levels[j],a=k*Math.PI/8
+   return new THREE.Vector3(r*Math.sin(a),y,r*Math.cos(a))
+  }
+  for(let j=1;j<levels.length;j++){
+   for(let k=0;k<16;k++){
+    const a=node(j-1,k),c=node(j,k)
+    b.beam(a,c,j<4?.135:.083,steel,true)
+    b.beam(c,node(j,k+1),.085,steel,true)
+    if(j<9)b.beam(a,node(j,k+(k%2?2:-2)),.065,0x70b2d8,true)
+   }
+  }
+  b.cyl(p,150,.19,.19,.45,0xff5934,8,true)
+  b.finish()
+ }
+ private readingRoom(d:District){
+  const b=this.builder(d),p=d.anchor
+  const levels=[[29.3,26],[31,25],[34,21],[36,16],[38,6]]
+  for(let i=1;i<levels.length;i++){
+   const [a,r]=levels[i-1],[c,s]=levels[i]
+   b.cyl(p,(a+c)/2,s,r,c-a,0x758c88,8)
+   for(let j=0;j<8;j++){
+    const t=j*Math.PI/4
+    b.beam(new THREE.Vector3(Math.sin(t)*r,a,Math.cos(t)*r),new THREE.Vector3(Math.sin(t)*s,c,Math.cos(t)*s),.23,0xd6c7a5)
+   }
+  }
+  b.cyl(p,39,5,5.6,2.2,0xc8ddd9,8,true)
+  b.cyl(p,41.7,.35,6,3.4,0x576e68,8)
+  b.finish()
+ }
+ private stadium(d:District){
+  const b=this.builder(d),steel=0xe0e5e6
+  // Harbour Esplanade podium, measured straight frontage, facing west.
+  const gate={lng:144.946089,lat:-37.81692}
+  for(let i=-12;i<=12;i++){
+   const foot=move(move(gate,160.35,i*3.95),250.35,.26)
+   b.box(foot,4.3,.44,8.6,.68,steel,70.35)
+   b.box(foot,8.4,3.96,.58,1.1,0x374452,70.35)
+  }
+  b.box(move(gate,250.35,.85),5.9,23,3.7,.5,0x9b0b19,160.35)
+  b.sign(move(gate,250.35,1.13),5.9,22.7,3.5,'MARVEL STADIUM',70.35,'#bd1421')
+  // Local longitudinal axis follows the measured straight roof edges.
+  const point=(x:number,y:number,z:number)=>new THREE.Vector3(.941*x+.338*z,y,-.338*x+.941*z)
+  for(const side of [-1,1]){
+   for(let i=0;i<28;i++){
+    const z=i*6-84
+    for(const y of [41,49])b.beam(point(102*side,y,z),point(102*side,y,z+6),.53,steel)
+    b.beam(point(102*side,i%2?41:49,z),point(102*side,i%2?49:41,z+6),.39,steel)
+    if(i%2===0)b.beam(point(98*side,40,z),point(102*side,49,z),.42,steel)
+   }
+   const sign=point(side*104,36,0)
+   const loc=move(d.anchor,side===1?70.25:250.25,Math.hypot(sign.x,sign.z))
+   b.sign(loc,36,36,6.6,'MARVEL  STADIUM',side===1?-109.75:70.25,'#af1827')
+  }
+  for(let j=0;j<12;j++){
+   const x=-49.5+j*9
+   b.beam(point(x,40,-84),point(x,40,84),.38,0x919fa7)
+   if(j===5||j===6)continue
+   const u=point(x,39,0)
+   b.box(move(d.anchor,x>0?70.25:250.25,Math.hypot(u.x,u.z)),39,8.94,1.1,170,0xc3ccd0,19.75)
+  }
+  b.finish()
  }
  private gardens(d:District){
   const b=this.builder(d)

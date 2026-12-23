@@ -5,7 +5,7 @@ import type {StreetSegment} from './traffic.ts'
 
 // OpenMapTiles layer is an ordering, not a height. Estimate one clearance
 // per layer and limit the approach grade on short spans.
-export type Profile={start:number;end:number;limit:number;crest:number;capA?:number;capB?:number;flush?:[number,number][]}
+export type Profile={start:number;end:number;limit:number;crest:number;shared?:boolean;scale?:number;capA?:number;capB?:number;flush?:[number,number][]}
 type Node={cost:number;cap:number;crest?:number;edges:{to:Node;length:number}[]}
 export function gradeBridges(segments:StreetSegment[]){
  const nodes=new Map<string,Node>()
@@ -103,11 +103,79 @@ export function gradeBridges(segments:StreetSegment[]){
   s.profile!.capA=node(s,s.a).cap
   s.profile!.capB=node(s,s.b).cap
  }
+ shareCrossSections(spans)
+}
+
+// Tiles describe separate lanes of a single viaduct as independent ways.
+// Match straight, unbranched chains with common abutments. Use the overlap
+// of their runs so every approach still meets the ground at its own end.
+function shareCrossSections(spans:StreetSegment[]){
+ const eligible=spans.filter(s=>!s.walker)
+ const links=new Map<string,StreetSegment[]>()
+ const key=(s:StreetSegment,p:Location)=>[s.kind,s.layer,p.lng.toFixed(6),p.lat.toFixed(6)].join('/')
+ for(const s of eligible)for(const p of [s.a,s.b]){
+  const k=key(s,p),list=links.get(k)??[]
+  list.push(s);links.set(k,list)
+ }
+ const seen=new Set<StreetSegment>()
+ const chains=[]
+ for(const first of eligible){
+  if(seen.has(first))continue
+  const parts=[first],ends:Location[]=[]
+  seen.add(first)
+  let straight=true
+  for(const s of parts){
+   if(Math.abs(Math.cos((first.heading-s.heading)*Math.PI/180))<.995)straight=false
+   for(const p of [s.a,s.b]){
+    const neighbours=links.get(key(s,p))!
+    if(neighbours.length===1)ends.push(p)
+    if(neighbours.length>2)straight=false
+    for(const n of neighbours)if(!seen.has(n)){parts.push(n);seen.add(n)}
+   }
+  }
+  if(!straight||ends.length!==2||parts.some(s=>s.profile!.limit!==first.profile!.limit))continue
+  const length=parts.reduce((a,s)=>a+s.length,0)
+  if(length>=40)chains.push({parts,ends,length,first})
+ }
+ chains.sort((a,b)=>Number(b.first.kind==='road')-Number(a.first.kind==='road')||b.length-a.length)
+ const used=new Set<StreetSegment>()
+ for(const ref of chains){
+  if(ref.first.kind!=='road'||used.has(ref.first))continue
+  const [a,b]=ref.ends,scale=111195*Math.cos(a.lat*Math.PI/180)
+  const dx=(b.lng-a.lng)*scale,dy=(b.lat-a.lat)*111195,len=Math.hypot(dx,dy)
+  const project=(p:Location)=>((p.lng-a.lng)*scale*dx+(p.lat-a.lat)*111195*dy)/len
+  const offset=(p:Location)=>((p.lng-a.lng)*scale*dy-(p.lat-a.lat)*111195*dx)/len
+  const group=[ref]
+  let start=0,end=len
+  for(const other of chains){
+   const s=other.first
+   if(s===ref.first||used.has(s)||s.layer!==ref.first.layer||Math.abs(other.length-len)>20)continue
+   const [l,r]=other.ends.map(project).sort((x,y)=>x-y)
+   const [u,v]=other.ends.map(offset)
+   if(Math.abs(l)>15||Math.abs(r-len)>15||Math.abs(u-v)>4)continue
+   if(!group.some(c=>{
+    if(c.first.kind!=='road')return false
+    const centre=(offset(c.ends[0])+offset(c.ends[1]))/2
+    return Math.max(Math.abs(u-centre),Math.abs(v-centre))<=(s.width+c.first.width)/2+6
+   }))continue
+   group.push(other);start=Math.max(start,l);end=Math.min(end,r)
+  }
+  if(group.length===1)continue
+  for(const chain of group){
+   used.add(chain.first)
+   for(const s of chain.parts){
+    const x=project(s.a),y=project(s.b)
+    s.profile={start:x<y?x-start:end-x,end:x<y?end-y:y-start,limit:ref.first.profile!.limit,
+     crest:(end-start)/2,shared:true,scale:Math.abs(y-x)/s.length}
+   }
+  }
+ }
 }
 export function deckHeight(s:StreetSegment,along:number){
  const g=s.profile
  if(!g)return 0
- const from=g.start+along,to=g.end+s.length-along
+ const scale=g.scale??1
+ const from=g.start+along*scale,to=g.end+(s.length-along)*scale
  // Round the crest when the two approaches meet before the full rise.
  const gap=Number.isFinite(g.crest)?2*(g.crest-Math.min(from,to)):Infinity
  const run=Math.min(from,to)-Math.max(0,12-gap)**2/48

@@ -64,3 +64,53 @@ test('traffic on a separate level does not register a collision',()=>{
  sim.playerHeight=5.6
  assert.equal(hit()?.kind,'car')
 })
+
+import {readFileSync} from 'node:fs'
+import {gradeBridges,heightOn} from '../src/elevation.ts'
+import type {StreetSegment} from '../src/traffic.ts'
+// La Trobe Street over the rail yards. OpenFreeMap z14, 20 Dec 2026,
+// © OpenStreetMap contributors (ODbL), including the split west approach.
+test('La Trobe lanes, footpaths and tram tracks share one crest in both directions',()=>{
+ const spans:StreetSegment[]=JSON.parse(readFileSync(new URL('./fixtures/latrobe.json',import.meta.url),'utf8'))
+ gradeBridges(spans)
+ assert(spans.every(s=>s.profile?.shared))
+ for(const s of spans.filter(s=>s.length>250)){
+  for(const reverse of [false,true]){
+   let h=0
+   for(let i=0;i<=600;i++){
+    const t=reverse?1-i/600:i/600
+    const p={lng:s.a.lng+t*(s.b.lng-s.a.lng),lat:s.a.lat+t*(s.b.lat-s.a.lat)}
+    const y=heightOn(s,p)
+    if(s.kind!=='rail'){
+     const floor=sampleSurface(spans,p,h,s.kind==='road',s.heading)
+     assert(floor&&Math.abs(floor.height-y)<.09&&Math.abs(floor.height-h)<.12)
+     h=floor.height
+    }
+    if(i===300)assert(y>9)
+    if(i>60&&i<540)for(const r of spans.filter(r=>r.length>230))assert(Math.abs(heightOn(r,p)-y)<.1,JSON.stringify({i,y,z:heightOn(r,p),s:s.profile,r:r.profile}))
+   }
+   assert(h<.01)
+  }
+ }
+})
+
+import {mountBike,ride} from '../src/bike.ts'
+
+test('ride the two La Trobe footpaths end to end from both approaches',()=>{
+ const spans:StreetSegment[]=JSON.parse(readFileSync(new URL('./fixtures/latrobe.json',import.meta.url),'utf8'))
+ gradeBridges(spans)
+ for(const path of spans.filter(s=>s.kind==='path'))for(const reverse of [true,false]){
+  const heading=path.heading+(reverse?180:0)
+  const bike=mountBike(move(reverse?path.b:path.a,heading,-4),heading)
+  let floor=ground,peak=0
+  for(let i=0;i<3000&&bike.travel<path.length+8;i++){
+   const sample=(p:typeof START)=>sampleSurface(spans,p,floor.height,false,heading)
+   ride(bike,{power:1,brake:0,steer:0},1/60,floor.grade,p=>!sample(p))
+   const next=sample(bike.position)
+   assert(next&&Math.abs(next.height-floor.height)<.04)
+   assert(overhead(spans,bike.position,next.height)>next.height+2.55)
+   floor=next;peak=Math.max(peak,floor.height)
+  }
+  assert(bike.travel>path.length+7&&peak>9&&floor.height<.01)
+ }
+})

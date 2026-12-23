@@ -1,3 +1,4 @@
+import {slope,along} from './relief'
 import type {Bike} from './bike'
 import {Handlebars} from './handlebars'
 import * as THREE from 'three'
@@ -13,6 +14,7 @@ import {FrameQuality} from './frame-work'
 export class DriveRenderer {
  readonly world:DriveWorld
  private renderer:THREE.WebGLRenderer
+ private incline={x:0,z:0}
  private camera=new THREE.PerspectiveCamera(57,1,.22,1300)
  private state?:ChaseState
  private sky=new THREE.Color(0xb8cfe0)
@@ -54,6 +56,18 @@ export class DriveRenderer {
   this.autoQuality=new FrameQuality(this.ratio,compact?.55:.65)
   this.renderer=new THREE.WebGLRenderer({antialias:!compact,powerPreference:'high-performance',alpha:false})
   this.observer=new ResizeObserver(()=>{this.needsResize=true});this.observer.observe(container)
+  const sun=scene.children.find(o=>o instanceof THREE.DirectionalLight) as THREE.DirectionalLight
+  if(sun){
+   sun.castShadow=true
+   const size=compact?512:1024,r=compact?49:86
+   sun.shadow.mapSize.set(size,size)
+   Object.assign(sun.shadow.camera,{left:-r,right:r,top:r,bottom:-r,near:1,far:820})
+   sun.shadow.camera.updateProjectionMatrix()
+   sun.shadow.bias=-.00024;sun.shadow.normalBias=.18
+   sun.shadow.intensity=.55
+   this.renderer.shadowMap.enabled=true
+   this.renderer.shadowMap.type=compact?THREE.BasicShadowMap:THREE.PCFShadowMap
+  }
   this.renderer.outputColorSpace=THREE.SRGBColorSpace
   this.renderer.toneMapping=THREE.ACESFilmicToneMapping;this.renderer.toneMappingExposure=1.12
   this.renderer.setClearColor(this.sky,1)
@@ -61,7 +75,7 @@ export class DriveRenderer {
   this.renderer.domElement.className='drive-canvas'
   this.renderer.domElement.addEventListener('webglcontextlost',event=>{event.preventDefault();this.stop();onContextLoss()})
   this.container.append(this.renderer.domElement)
-  this.world=new DriveWorld()
+  this.world=new DriveWorld(compact)
   this.scene.add(this.world.group);this.world.group.visible=false
   this.skyDome=new THREE.Mesh(new THREE.SphereGeometry(1100,24,12),new THREE.ShaderMaterial({
     side:THREE.BackSide,depthWrite:false,fog:false,
@@ -166,7 +180,7 @@ void main(){
    }
   }
   if(bike){
-   this.pitch+=(Math.atan(this.grade)-this.pitch)*(1-Math.exp(-9*dt))
+   this.pitch+=(Math.atan(this.grade+along(this.incline,bike.heading))-this.pitch)*(1-Math.exp(-9*dt))
    // The head follows the inside of the bend and stays more upright than
    // the frame. Weight transfer pitches the view on acceleration and braking.
    const yaw=heading*Math.PI/180,shift=.48*Math.sin(bike.lean)
@@ -183,7 +197,15 @@ void main(){
   }
   this.renderer.info.autoReset=!bike
   if(bike)this.renderer.info.reset()
+  // A shared local tangent keeps road paint, tyres and instanced actors
+  // registered even when the source polygons have very different densities.
+  const g=this.incline=slope(this.world.grid,p)
+  this.scene.matrixAutoUpdate=false
+  this.scene.matrix.makeShear(g.x,0,0,0,0,g.z)
+  this.scene.matrixWorldNeedsUpdate=true
   this.renderer.render(this.scene,this.camera)
+  this.scene.matrixAutoUpdate=true
+  this.scene.updateMatrix()
   if(bike){
    this.cockpit??=new Handlebars()
    this.cockpit.draw(this.renderer,bike,this.camera.aspect,this.environment.daylight)
@@ -202,11 +224,13 @@ void main(){
   if(safe<s.distance)this.state.distance=safe
   this.camPoint.set(-fx*safe,Math.min(this.ceiling-1.15,this.elevation+s.height-this.grade*safe*.6),-fz*safe)
   this.look.set(fx*s.lookAhead,this.elevation+this.grade*s.lookAhead*.6+(driving?.85:1.85)+s.height*.025,fz*s.lookAhead)
+  // Reveal the skyline while keeping the feet in frame on foot.
+  if(!driving)this.look.y+=Math.min(.85,safe*.125)
   this.camera.position.copy(this.camPoint);this.camera.lookAt(this.look);this.camera.updateMatrixWorld()
 
  }
  project(p:Location,origin:Location,height=2){
-  this.point.copy(local(origin,p));this.point.y=height;this.point.project(this.camera)
+  this.point.copy(local(origin,p));this.point.y=height+this.point.x*this.incline.x+this.point.z*this.incline.z;this.point.project(this.camera)
   if(this.point.z>1||this.point.z< -1)return undefined
   return {x:(this.point.x+1)*this.lastWidth/2,y:(1-this.point.y)*this.lastHeight/2}
  }

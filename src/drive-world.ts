@@ -1,3 +1,4 @@
+import {ridge} from './roof'
 import {halfWidth,sections,walkerDistance,lookoutCutout} from './evan-walker'
 import {Guardrails} from './guardrails'
 import {corridor,lettering,swanstonOrigin} from './swanston'
@@ -215,8 +216,8 @@ function drawSpan(b:Record<string,Batch>,r:StreetSegment,a:THREE.Vector3,c:THREE
   // Leave the surveyed road visible where the walking route crosses flush.
   const mid=u.clone().lerp(v,.5)
   if(lowPath&&inLane(worldPoint(origin,mid),s=>!s.bridge))continue
-  ribbon(b.sidewalk,u,v,2*half,-.095)
-  if(r.cycle)for(const side of [-1,1])ribbon(b.cycle,u,v,.14,-.081,side*(half-.38))
+  ribbon(b.sidewalk,u,v,2*half,r.profile?.shared&&!road?-.045:-.095)
+  if(r.cycle)for(const side of [-1,1])ribbon(b.cycle,u,v,.14,r.profile?.shared?-.031:-.081,side*(half-.38))
   if(road){
    ribbon(b.road,u,v,r.width,-.075,0,3)
    if(r.width>=8&&i%3===1)ribbon(b.paint,u,v,.115,-.057)
@@ -269,17 +270,19 @@ function segmentNear(a:THREE.Vector3,c:THREE.Vector3,r:number){
 /** Batched, georeferenced world for an actual perspective game camera.
  * All geometry is created in metres around a stable geographic origin. */
 export class DriveWorld{
+ grid?:number[]
  readonly group=new THREE.Group()
  guards=new Guardrails()
  private terrain=new THREE.Group()
  private anchor?:Location
  private lastBuild=0
+ activeDecks:StreetSegment[]=[]
  private builtSpans=new Map<string,StreetSegment>()
  private requested?:Location
  private landmarks=new DistrictLandmarks()
  private materials:Record<string,THREE.Material>
  private ground:THREE.Mesh
- constructor(){
+ constructor(private compact=false){
   const flat=(color:number,map?:THREE.Texture)=>new THREE.MeshStandardMaterial({color,roughness:.93,vertexColors:true,side:THREE.DoubleSide,...(map?{map}:{})})
   const signs=texture(512,squareSigns)
   const sign=(index:number)=>{
@@ -295,7 +298,20 @@ export class DriveWorld{
    cycle:flat(0xffffff,stipple('#38796a',65)),shared:flat(0xffffff,stipple('#b9aa91',80)),
    paint:flat(0xe7e5da),rail:flat(0x414c53),wire:flat(0x4b5658),grass:flat(0xffffff,stipple('#77926a',123)),water:new THREE.MeshStandardMaterial({color:0x6b9ba6,roughness:.38,metalness:.05,side:THREE.DoubleSide,map:texture(128,ctx=>{ctx.fillStyle='#406d7c';ctx.fillRect(0,0,128,128);for(let i=0;i<380;i++){ctx.strokeStyle=noise(i)>.72?'#bad8d933':'#244c5c40';ctx.lineWidth=.6+noise(i+400);const x=noise(i+22)*128,y=noise(i+83)*128;ctx.beginPath();ctx.moveTo(x,y);ctx.quadraticCurveTo(x+6,y-1.4,x+12+noise(i+91)*17,y+.5);ctx.stroke()}})}),
    southernGlass:flat(0xffffff,facadeTexture(true)),southernRoof:flat(0xc8d6dc),pier:flat(0xffffff,stipple('#897b68',212)),
-   shadow:new THREE.MeshBasicMaterial({color:0x243946,transparent:true,opacity:.085,depthWrite:false,side:THREE.DoubleSide})
+   zinc:flat(0x697e84,stipple('#d9e1dc',94)),terracotta:flat(0x9e5942,stipple('#efded3',123))
+  }
+  // Sky and skyline reflection proxy, shared by all panes without a
+  // second camera or per-frame environment captures.
+  const sky=texture(256,ctx=>{
+   const grad=ctx.createLinearGradient(0,0,0,256)
+   grad.addColorStop(0,'#184974');grad.addColorStop(.48,'#e2f3ff');grad.addColorStop(1,'#31464c')
+   ctx.fillStyle=grad;ctx.fillRect(0,0,256,256)
+   for(let i=0;i<64;i++){ctx.fillStyle=i%2?'#526978':'#80959f';ctx.fillRect(i*4,136-noise(i)*22,4,85)}
+  })
+  sky.mapping=THREE.EquirectangularReflectionMapping
+  for(const key of ['modern','glass','southernGlass']){
+   const m=this.materials[key] as THREE.MeshStandardMaterial
+   m.envMap=sky;m.envMapIntensity=.55;m.roughness=.25;m.metalness=.42
   }
   // Matching emissive window masks avoid illuminating entire walls at night.
   for(const key of ['old','modern','station','stationGround','cathedral','heritage','storey','southernGlass']){
@@ -318,6 +334,7 @@ export class DriveWorld{
  setEnvironment(night:number,rain:number){
   for(const key of ['old','modern','station','stationGround','cathedral','heritage','storey','southernGlass']){
    const m=this.materials[key] as THREE.MeshStandardMaterial
+   if(m.envMap)m.envMapIntensity=(1-night*.88)*.55
    m.emissiveIntensity=night*(key==='storey'?1.1:key==='cathedral'?.47:key==='southernGlass'?.85:.55)
   }
   const entry=this.materials.stationEntrance as THREE.MeshStandardMaterial
@@ -332,6 +349,7 @@ export class DriveWorld{
  hasWorld(){return this.terrain.children.length>0}
  needsRefresh(position:Location){return !this.anchor||distance(this.anchor,position)>150}
  receive(data:WorldData,position:Location,force=false){
+  this.grid=data.detail?.terrain
   if(!data.buildings.length||!data.transport.length)return false
   // A neighbouring tile can complete an approach without the player
   // travelling far enough to trigger normal terrain streaming.
@@ -354,7 +372,7 @@ export class DriveWorld{
   return this.hasWorld()
  }
  private *build(data:WorldData,position:Location):Generator<void,void,void>{
-  const radius=570
+  const radius=this.compact?435:570
   const batches=Object.fromEntries(Object.keys(this.materials).map(k=>[k,batch()])) as Record<string,Batch>
   const seen=new Set<string>()
   const centre=local(position,precinctOrigin)
@@ -367,6 +385,8 @@ export class DriveWorld{
    // 2023 inventory. Preserve overhead clearance in the flat driving scene.
    const structure=f.properties?.structure_id
    if(structure===811161)continue
+   if(structure===805833&&Number(f.properties?.render_min_height)>=29.5)continue
+   if(structure===810427&&Number(f.properties?.render_min_height)>=30)continue
    const measured=!!f.properties?.measured,h=Math.max(measured?.35:3,Math.min(350,Number(f.properties?.render_height)||8)),base=structure===805833&&Number(f.properties?.render_min_height)<=2.5?0:Math.max(structure===817439?6:0,Math.min(h-.1,Number(f.properties?.render_min_height)||0)),landmark=String(f.properties?.landmark||'')
    for(const poly of polygons(f)){
     const rings=poly.map(r=>converted(r,position)).filter(r=>r.length>=3)
@@ -377,14 +397,20 @@ export class DriveWorld{
     if(structure===804817)station=true
     if(structure===805928)square=true
     const seed=Number(poly[0][0][0])*1094+Number(poly[0][0][1])*831
-    const modern=h>30||noise(seed)>.82,wall=batches[structure===805833||structure===818838||structure===817696?'heritage':landmark&&batches[landmark]?landmark:modern?'modern':'old']
+    const civic=poly[0][0][0]>144.949&&poly[0][0][0]<144.968&&Math.abs(poly[0][0][1]+37.8120-(poly[0][0][0]-144.955)*.278)<.001
+    const harbour=poly[0][0][0]<144.951
+    const river=poly[0][0][1]<-37.8196&&poly[0][0][0]>144.952&&poly[0][0][0]<144.971
+    const modern=h>30||harbour||noise(seed)>.82,wall=batches[structure===810427?(base>=19?'zinc':base>=7?'glass':'sandstone'):structure===808392?(base>29?'zinc':base>16?'glass':'slate'):civic&&h<24?'heritage':structure===805833||structure===818838||structure===817696?'heritage':landmark&&batches[landmark]?landmark:modern?'modern':'old']
     const shade=noise(seed+2),color=new THREE.Color(modern?0xdde6e8:shade>.5?0xe5dcd0:0xd4cbc2).multiplyScalar(.87+shade*.18)
+    if(harbour&&modern)color.multiply(new THREE.Color(0xb6d9ed))
+    if(structure===815210&&h>280)color.setHex(0xe6c476)
     const roofColor=new THREE.Color(modern?0xb8bbbf:0xa79b8d)
     let top=h
     const outer=rings[0],center=outer.reduce((sum,v)=>sum.add(v),new THREE.Vector2()).multiplyScalar(1/outer.length)
     const extent=outer.reduce((v,q)=>Math.max(v,q.distanceTo(center)),0)
     const lng=position.lng+center.x/(metres*Math.cos(position.lat*Math.PI/180)),lat=position.lat-center.y/metres
-    const southern=!measured&&h>=19&&h<=27&&extent>48&&lng>144.9504&&lng<144.9540&&lat<-37.8143&&lat>-37.8199
+    const southern=(structure===812676&&extent>110&&h<=24)||(!measured&&h>=19&&h<=27&&extent>48&&lng>144.9504&&lng<144.9540&&lat<-37.8143&&lat>-37.8199)
+    const pitch=rings.length===1&&extent<65&&h<80?ridge(outer,Number(f.properties?.roof_type),h-base):undefined
     const roofOrigin=local(position,{lng:144.9525,lat:-37.8172})
     const roofHeight=(q:THREE.Vector2)=>{
      const x=q.x-roofOrigin.x,z=q.y-roofOrigin.z
@@ -429,6 +455,16 @@ export class DriveWorld{
       const a=outer[i],b=outer[(i+1)%outer.length],peak=new THREE.Vector3(center.x,h,center.y)
       for(const v of [new THREE.Vector3(a.x,top,a.y),new THREE.Vector3(b.x,top,b.y),peak])vertex(batches[cathedralSpire?'sandstone':'slate'],v,0,0,white)
      }
+    }else if(pitch){
+     top=h-pitch.rise
+     const roof=modern||shade>.44?batches.zinc:batches.terracotta
+     const eave=(i:number)=>new THREE.Vector3(outer[i].x,top,outer[i].y)
+     const peak=(i:number)=>new THREE.Vector3(pitch.points[i].x,top+pitch.points[i].lift,pitch.points[i].y)
+     for(let i=0;i<outer.length;i++){
+      const j=(i+1)%outer.length
+      quad(roof,eave(i),eave(j),peak(j),peak(i),white,eave(i).distanceTo(eave(j))/4,2)
+     }
+     if(f.properties.roof_type===4)for(let i=1;i<outer.length-1;i++)quad(roof,peak(0),peak(i),peak(i+1),peak(i+1))
     }else polygonSurface(batches[landmark==='station'?'slate':landmark==='cathedral'?'sandstone':'roof'],rings,h,roofColor,8)
     for(const ring of rings){
      for(let i=0;i<ring.length;i++){
@@ -461,13 +497,18 @@ export class DriveWorld{
        continue
       }
       const first=base<.5&&top>5?3.3:base
+      if(first>base&&len>5&&!landmark&&ring===outer&&(civic||river||harbour)&&Math.hypot(a.x,a.y)<230){
+       const sign=THREE.ShapeUtils.isClockWise(ring)?1:-1
+       const out=(q:THREE.Vector2,y:number,d:number)=>new THREE.Vector3(q.x-(c.y-a.y)/len*d*sign,y,q.y+(c.x-a.x)/len*d*sign)
+       const tint=new THREE.Color(river?(shade>.5?0xc1784a:0x285751):harbour?0x324d61:0x404336)
+       const reach=river?1.75:civic?1.35:.55
+       quad(batches.trim,v(a,3.12),v(c,3.12),out(c,2.95,reach),out(a,2.95,reach),tint)
+       quad(batches.trim,out(a,2.95,reach),out(c,2.95,reach),out(c,2.73,reach),out(a,2.73,reach),tint)
+       if(river)quad(batches.paint,out(a,2.72,reach),out(c,2.72,reach),out(c,2.66,reach),out(a,2.66,reach))
+      }
       if(first>base)quad(batches[landmark==='station'?'stationGround':landmark==='cathedral'?'cathedral':'storey'],v(a,base),v(c,base),v(c,first),v(a,first),color,Math.max(1,Math.round(len/3.8)),1)
       if(top>first+.02)quad(wall,v(a,first),v(c,first),v(c,top),v(a,top),landmark?white:color,Math.max(1,Math.round(len/(landmark==='station'?4.2:landmark==='cathedral'?5:modern?2.6:3.05))),Math.max(1,Math.round((top-first)/(landmark==='cathedral'?8:landmark==='station'?4.6:3.35))))
-      // Low-frequency baked grounding shadow, not a real-time shadow-map pass.
-      if(base<1&&Math.hypot(a.x,a.y)<240&&h<130){
-       const shift=Math.min(52,h*.58),dx=shift*.78,dz=shift*.63
-       quad(batches.shadow,v(a,-.050),v(c,-.05),new THREE.Vector3(c.x+dx,-.05,c.y+dz),new THREE.Vector3(a.x+dx,-.05,a.y+dz))
-      }
+
      }
     }
    }
@@ -514,7 +555,9 @@ export class DriveWorld{
    if(!rings.length)continue
    const key=['road','sidewalk','curb','bluestone','median','grass','road'][s.kind]
    const y=[-.092,-.035,-.020,-.040,-.026,-.043,-.088][s.kind]
-   polygonSurface(batches[key],rings,y,white,s.kind===1?3:4)
+    const paved=s.kind===1||s.kind===3
+    const tint=paved?new THREE.Color(s.maxX<144.951?0xc3d2d7:s.maxY< -37.8196?0xefd2af:0xe1dfd7):white
+    polygonSurface(batches[key],rings,y,tint,s.kind===1?2.5:4)
   }
   // Keep Graham Street at street level beneath the elevated carriageway.
   const plazas=new THREE.Group()
@@ -604,11 +647,13 @@ export class DriveWorld{
   const next=new THREE.Group();next.add(plazas)
   let committed=false
   try{
-   for(const [key,b] of Object.entries(batches)){yield;const mesh=materialMesh(b,this.materials[key]);if(mesh){if(key==='shadow')mesh.renderOrder=2;next.add(mesh)}}
+   for(const [key,b] of Object.entries(batches)){yield;const mesh=materialMesh(b,this.materials[key]);if(mesh){mesh.castShadow=['old','modern','heritage','station','cathedral','roof','slate','zinc','terracotta','sandstone','southernRoof','federation'].includes(key)
+    mesh.receiveShadow=key!=='water'&&key!=='wire';next.add(mesh)}}
    if(next.children.length===1&&!plazas.children.length)return
   this.group.remove(this.terrain);this.terrain.traverse(o=>{if(o instanceof THREE.Mesh)o.geometry.dispose()});this.terrain=next;this.group.add(next)
   this.guards=guards
-  this.builtSpans=new Map(roads.filter(r=>r.bridge).map(r=>[r.key,r]))
+  this.activeDecks=roads.filter(r=>r.bridge)
+  this.builtSpans=new Map(this.activeDecks.map(r=>[r.key,r]))
   this.anchor={...position};this.lastBuild=performance.now();this.requested=undefined;committed=true
   }finally{if(!committed)next.traverse(o=>{if(o instanceof THREE.Mesh)o.geometry.dispose()})}
  }

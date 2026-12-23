@@ -87,7 +87,7 @@ export class AvatarLayer implements CustomLayerInterface {
     ring.rotation.x = -Math.PI/2; ring.position.y = 0.025; this.avatar.add(ring);ring.visible=false
     const shadowCanvas=document.createElement("canvas");shadowCanvas.width=shadowCanvas.height=32;const ctx=shadowCanvas.getContext("2d")!;const gr=ctx.createRadialGradient(16,16,1,16,16,16);gr.addColorStop(0,"rgba(0,0,0,.55)");gr.addColorStop(1,"rgba(0,0,0,0)");ctx.fillStyle=gr;ctx.fillRect(0,0,32,32);const shadow=new THREE.Mesh(new THREE.PlaneGeometry(1.1,1.1),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(shadowCanvas),transparent:true,depthWrite:false}));shadow.rotation.x=-Math.PI/2;shadow.position.y=.025;this.avatar.add(shadow)
     this.scene.add(this.trees.group, this.furniture.group, this.traffic.group, this.facades.group, this.urban.group, this.storefronts.group, this.vehicle.group, this.avatar, this.ambient)
-    this.sun.position.set(5,10,-7);this.headlight.target=this.headTarget;this.scene.add(this.sun,this.headlight,this.headTarget)
+    this.sun.position.set(5,10,-7).setLength(410);this.headlight.target=this.headTarget;this.scene.add(this.sun,this.headlight,this.headTarget)
   }
   onAdd(map: Map, gl: WebGLRenderingContext | WebGL2RenderingContext) {
     this.map = map
@@ -125,6 +125,7 @@ export class AvatarLayer implements CustomLayerInterface {
   }
   setLift(y:number){this.avatar.position.y=y}
   setSkateboard(enabled:boolean){this.setLift(0);this.skating=enabled;this.skateboard.visible=enabled}
+  shopAnchor(id:string){return this.storefronts.anchors.get(id)}
   setFurniture(features:MapGeoJSONFeature[],occupied:(p:Location)=>boolean) { this.trees.setLanes(occupied);this.furniture.receive(features,this.position,occupied);if(!this.driveRenderer?.enabled)this.map?.triggerRepaint() }
   setFacades(features:MapGeoJSONFeature[]){if(!this.driveRenderer?.enabled)this.facades.receive(features,this.position)}
   setStorefronts(places:Place[],features:MapGeoJSONFeature[]){this.storefronts.receive(places,features,this.position)}
@@ -151,7 +152,7 @@ export class AvatarLayer implements CustomLayerInterface {
     this.sun.color.set(0xfff1db).lerp(new THREE.Color(0xffb47a),env.twilight*.65)
     this.sun.intensity=.14+2.36*d*(1-env.cloud*.66)
     const az=env.azimuth*Math.PI/180,el=Math.max(3,env.altitude)*Math.PI/180
-    this.sun.position.set(Math.sin(az)*Math.cos(el)*20,Math.sin(el)*20,-Math.cos(az)*Math.cos(el)*20)
+    this.sun.position.set(Math.sin(az)*Math.cos(el)*20,Math.sin(el)*20,-Math.cos(az)*Math.cos(el)*20).setLength(410)
     this.urban.setNight(night);this.vehicle.setNight(night);this.traffic.setAtmosphere(night,env.rain)
     if(this.driveRenderer)this.driveRenderer.setEnvironment(env)
     if(!this.driveRenderer?.enabled)this.map?.triggerRepaint()
@@ -180,6 +181,7 @@ export class AvatarLayer implements CustomLayerInterface {
   hitsRail(p:Location,height:number){
     return !!this.driveRenderer?.enabled&&this.driveRenderer.world.guards.blocks(p,height)
   }
+  get activeDecks(){return this.driveRenderer?.enabled?this.driveRenderer.world.activeDecks:undefined}
   get nativeDriving(){return !!this.driveRenderer?.enabled}
   refreshDriving(data:WorldData){this.driveRenderer?.refresh(data,this.position)}
   drawDriving(heading:number,speed:number,wide:boolean,dt:number,blocked:(p:Location)=>boolean,rawDt?:number,driving=true){this.driveRenderer?.render(this.position,heading,speed,wide,dt,blocked,rawDt,driving)}
