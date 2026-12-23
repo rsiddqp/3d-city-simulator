@@ -1,3 +1,5 @@
+import {frameWork} from './frame-work'
+import {stationOrigin,buildStation} from './southern-cross'
 import * as THREE from 'three'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import {distance,move,type Location} from './geo'
@@ -16,7 +18,16 @@ export class DistrictLandmarks{
   this.register({lng:144.968425,lat:-37.821463},d=>this.arts(d))
   this.register({lng:144.965196,lat:-37.809804},d=>this.readingRoom(d))
   this.register({lng:144.9547,lat:-37.81065},d=>this.gardens(d))
-  this.register({lng:144.9528,lat:-37.8176},d=>this.station(d))
+  // Prefetch in slices before the hall enters the fog. A direct station
+  // spawn completes the same job before the first frame.
+  const station=new THREE.Group()
+  const job=buildStation(station,this.illuminated)
+  frameWork.schedule('southern-cross',job)
+  this.register(stationOrigin,d=>{
+   while(!job.next().done){}
+   d.group.add(station)
+   this.setNight(this.night)
+  })
   this.register({lng:144.9435,lat:-37.8173},d=>this.harbour(d))
  }
  private register(anchor:Location,build:(d:District)=>void){
@@ -156,15 +167,6 @@ export class DistrictLandmarks{
   b.box(court,.51,10.9,.8,.035,0x4d6460,19)
   const play={lng:144.954751,lat:-37.809555};b.box(play,.035,9,.07,7,0xa88f68);for(const dx of [-1,1])for(const dz of [-1,1])b.cyl(move(move(play,90,dx*1.1),0,dz*1.2),.8,.07,.08,1.6,0x725d42)
   b.box(play,1.55,2.4,.15,2.5,0x93683e);b.box(play,2.55,2.9,.17,2.9,0x527665)
-  b.finish()
- }
- private station(d:District){
-  const p={lng:144.95324,lat:-37.81726}
-  const b=this.builder(d)
-  b.sign(p,7.5,13,1.5,'SOUTHERN CROSS STATION',-20,'#253947')
-  // A regular line of columns and a steel-and-glass entrance canopy on the
-  // Spencer Street side, placed just inside the mapped station frontage.
-  for(let i=0;i<7;i++){const q=move(p,155,i*10-30);b.cyl(q,3.1,.27,.34,6.2,0xbac3c8);b.box(q,6.35,5,.20,9.8,0xa1aeb4,155)}
   b.finish()
  }
  private harbour(d:District){

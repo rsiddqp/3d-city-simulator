@@ -166,7 +166,7 @@ export class AvatarLayer implements CustomLayerInterface {
   trafficCounts(){return this.traffic.counts()}
   trafficImpact(previous:Location,next:Location,heading:number,speed:number){return this.traffic.impact(previous,next,heading,speed)}
   trafficSignal(p:Location,h:number){return this.traffic.signal(p,h)}
-  setWorldDetail(visible:boolean) { this.trees.setVisible(visible);this.furniture.group.visible=visible;this.traffic.group.visible=visible;this.facades.group.visible=visible;this.urban.group.visible=visible;this.storefronts.group.visible=visible;this.vehicle.group.visible=visible;this.avatar.visible=visible; this.map?.triggerRepaint() }
+  setWorldDetail(visible:boolean) { this.trees.setVisible(visible);this.furniture.group.visible=visible;this.traffic.group.visible=visible;this.facades.group.visible=visible&&!this.nativeDriving;this.urban.group.visible=visible;this.storefronts.group.visible=visible;this.vehicle.group.visible=visible;this.avatar.visible=visible; this.map?.triggerRepaint() }
   startDriving(data:WorldData,heading:number,wide:boolean,driving=true){
     try{
       if(!this.driveRenderer)this.driveRenderer=new DriveRenderer(this.scene,document.getElementById('drive-viewport')!,()=>{this.stopDriving();window.dispatchEvent(new Event('drive-renderer-lost'))})

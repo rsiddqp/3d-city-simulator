@@ -222,10 +222,11 @@ void main(){
   let safe=s.distance
   for(let d=2;d<=s.distance;d+=.8){if(blocked(move(p,s.heading+180,d))){safe=Math.max(2,d-.8);break}}
   if(safe<s.distance)this.state.distance=safe
-  this.camPoint.set(-fx*safe,Math.min(this.ceiling-1.15,this.elevation+s.height-this.grade*safe*.6),-fz*safe)
+  const height=driving?s.height:Math.min(s.height,1.1+safe*.39)
+  this.camPoint.set(-fx*safe,Math.min(this.ceiling-1.15,this.elevation+height-this.grade*safe*.6),-fz*safe)
   this.look.set(fx*s.lookAhead,this.elevation+this.grade*s.lookAhead*.6+(driving?.85:1.85)+s.height*.025,fz*s.lookAhead)
   // Reveal the skyline while keeping the feet in frame on foot.
-  if(!driving)this.look.y+=Math.min(.85,safe*.125)
+  if(!driving)this.look.y+=Math.min(.85,safe*.125,(safe-4)*.32)
   this.camera.position.copy(this.camPoint);this.camera.lookAt(this.look);this.camera.updateMatrixWorld()
 
  }

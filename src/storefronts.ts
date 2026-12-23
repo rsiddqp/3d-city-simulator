@@ -24,7 +24,7 @@ export class StorefrontSigns {
    let best:{point:Location;distance:number;heading:number;normal:number;length:number;along:number}|undefined
    for(const f of features){
     const g=f.geometry,polys=g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[]
-    if(Number(f.properties?.render_min_height)>.5||Number(f.properties?.render_height)<4.2)continue
+    if(f.properties?.structure_id===812676||Number(f.properties?.render_min_height)>.5||Number(f.properties?.render_height)<4.2)continue
     for(const poly of polys){
      const ring=poly[0];if(!ring)continue;const check=closestOnPath(place.location,ring);if(!check||check.meters>26)continue
      for(let i=1;i<ring.length;i++){
