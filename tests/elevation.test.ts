@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {START,move} from '../src/geo.ts'
 import {deckHeight,ground,overhead,sampleSurface} from '../src/elevation.ts'
 import {streetSegments} from '../src/traffic.ts'
-import {canDriveAt,stepDrive} from '../src/driving.ts'
+import {canDriveAt,stepDrive,driveStep} from '../src/driving.ts'
 import {TrafficSimulation} from '../src/traffic-sim.ts'
 import type {MapGeoJSONFeature} from 'maplibre-gl'
 function span(points:number[],layer=1,cls='primary'){
@@ -38,8 +38,9 @@ test('drive a Queens Bridge length crossing in both directions, including car co
   const roads=span([-48,48])
   const approaches=span([-80,80]).map(s=>({...s,bridge:false,profile:undefined}))
   let car={position:move(START,heading,-57),heading,speed:12,steering:0},height=0,peak=0
-  for(let i=0;i<320;i++){
-   const result=stepDrive(car,{throttle:1,steering:0,brake:false},.025,(p,h)=>{
+  for(let i=0;i<340;i++){
+   const dt=driveStep(.025,car.speed)
+   const result=stepDrive(car,{throttle:1,steering:0,brake:false},dt,(p,h)=>{
     const f=sampleSurface(roads,p,height,true,h)
     return !!f&&canDriveAt(p,h,[...roads,...approaches],q=>f.height>.35&&!sampleSurface(roads,q,f.height,true,h,false,.6,.35))
    })

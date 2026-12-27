@@ -9,6 +9,8 @@ export class PlayerVehicle {
  private brakeLights:THREE.MeshStandardMaterial
  private headLights:THREE.MeshStandardMaterial
  private night=0
+ private jets=new THREE.Group()
+ private motion=matchMedia('(prefers-reduced-motion: reduce)')
  private beam:THREE.Mesh
  private wheelSpin=0
  private paint?:THREE.MeshStandardMaterial
@@ -51,6 +53,13 @@ export class PlayerVehicle {
   }
   box(1.60,.15,.095,0,.46,-2.1,trim);this.rearBumper=box(1.6,.13,.095,0,.46,2.1,trim)
   box(.76,.21,.045,0,.65,-2.115,trim);box(.29,.11,.035,0,.53,2.16,white)
+  const jet=new THREE.ConeGeometry(.135,1,8).rotateX(Math.PI/2)
+  const blue=new THREE.MeshBasicMaterial({color:0x76ebff,transparent:true,opacity:.94,depthWrite:false,blending:THREE.AdditiveBlending})
+  for(const side of [-1,1]){
+   const plume=new THREE.Mesh(jet,blue)
+   plume.position.set(side*.61,.36,.5);this.jets.add(plume)
+  }
+  this.jets.position.z=2.12;this.group.add(this.jets)
   // Soft contact shadow anchors the car to the road without a costly shadow pass.
   const canvas=document.createElement('canvas');canvas.width=canvas.height=64
   const ctx=canvas.getContext('2d')!;const grad=ctx.createRadialGradient(32,32,5,32,32,32);grad.addColorStop(0,'rgba(0,0,0,.65)');grad.addColorStop(1,'rgba(0,0,0,0)');ctx.fillStyle=grad;ctx.fillRect(0,0,64,64)
@@ -67,6 +76,8 @@ export class PlayerVehicle {
   this.group.visible=!!car;if(!car)return
   this.group.position.set((car.position.lng-position.lng)*111195*Math.cos(position.lat*Math.PI/180),-.07,-(car.position.lat-position.lat)*111195)
   this.group.rotation.y=-car.heading*Math.PI/180
+  this.jets.visible=!!car.boost&&!this.motion.matches
+  this.jets.scale.z=Math.min(1,(car.boost??0)*3)
   this.wheelSpin-=car.speed*dt/.33
   for(const w of this.wheels)w.rotation.x=this.wheelSpin
   for(const h of this.steeringWheels)h.rotation.y=-car.steering*.50

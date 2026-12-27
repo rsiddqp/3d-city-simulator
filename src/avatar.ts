@@ -1,3 +1,4 @@
+import {TyreTrail} from './tyre-trail'
 import * as THREE from 'three'
 import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethod, type Map } from 'maplibre-gl'
 import type { Location } from './geo'
@@ -36,6 +37,7 @@ export class AvatarLayer implements CustomLayerInterface {
   private furniture = new StreetFurniture()
   private traffic = new CityTraffic()
   private facades = new Facades()
+  private trail=new TyreTrail()
   private vehicle = new PlayerVehicle()
   private urban = new UrbanDetail()
   private storefronts = new StorefrontSigns()
@@ -86,7 +88,7 @@ export class AvatarLayer implements CustomLayerInterface {
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.48,0.53,40), new THREE.MeshBasicMaterial({ color: 0x1e9278, side: THREE.DoubleSide, transparent:true,opacity:0.35,depthWrite:false }))
     ring.rotation.x = -Math.PI/2; ring.position.y = 0.025; this.avatar.add(ring);ring.visible=false
     const shadowCanvas=document.createElement("canvas");shadowCanvas.width=shadowCanvas.height=32;const ctx=shadowCanvas.getContext("2d")!;const gr=ctx.createRadialGradient(16,16,1,16,16,16);gr.addColorStop(0,"rgba(0,0,0,.55)");gr.addColorStop(1,"rgba(0,0,0,0)");ctx.fillStyle=gr;ctx.fillRect(0,0,32,32);const shadow=new THREE.Mesh(new THREE.PlaneGeometry(1.1,1.1),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(shadowCanvas),transparent:true,depthWrite:false}));shadow.rotation.x=-Math.PI/2;shadow.position.y=.025;this.avatar.add(shadow)
-    this.scene.add(this.trees.group, this.furniture.group, this.traffic.group, this.facades.group, this.urban.group, this.storefronts.group, this.vehicle.group, this.avatar, this.ambient)
+    this.scene.add(this.trees.group, this.furniture.group, this.traffic.group, this.facades.group, this.urban.group, this.storefronts.group, this.vehicle.group,this.trail.mesh, this.avatar, this.ambient)
     this.sun.position.set(5,10,-7).setLength(410);this.headlight.target=this.headTarget;this.scene.add(this.sun,this.headlight,this.headTarget)
   }
   onAdd(map: Map, gl: WebGLRenderingContext | WebGL2RenderingContext) {
@@ -142,7 +144,10 @@ export class AvatarLayer implements CustomLayerInterface {
       this.headTarget.position.set(Math.sin(h)*13,this.floor+.05+this.slope*13,-Math.cos(h)*13)
     }
   }
-  setVehicle(car:VehicleState|undefined,driving:boolean,dt:number,braking:boolean){this.avatar.visible=!driving;this.headlight.intensity=driving&&car?this.night*95:0;if(driving&&car){const h=car.heading*Math.PI/180;this.headlight.position.set(Math.sin(h)*1.9,this.floor+.7+this.slope*1.9,-Math.cos(h)*1.9);this.headTarget.position.set(Math.sin(h)*21,this.floor+.05+this.slope*21,-Math.cos(h)*21)}this.traffic.setPlayerCar(car?.position);this.vehicle.update(car,this.position,dt,braking);if(car&&driving){this.vehicle.group.position.y+=this.floor;this.vehicle.group.rotation.set(Math.atan(this.slope),-car.heading*Math.PI/180,0,"YXZ")};if(!this.driveRenderer?.enabled)this.map?.triggerRepaint()}
+  setVehicle(car:VehicleState|undefined,driving:boolean,dt:number,braking:boolean){
+    this.trail.update(driving?car:undefined,dt,braking,this.floor)
+    if(this.driveRenderer)this.driveRenderer.car=driving?car:undefined
+    this.avatar.visible=!driving;this.headlight.intensity=driving&&car?this.night*95:0;if(driving&&car){const h=car.heading*Math.PI/180;this.headlight.position.set(Math.sin(h)*1.9,this.floor+.7+this.slope*1.9,-Math.cos(h)*1.9);this.headTarget.position.set(Math.sin(h)*21,this.floor+.05+this.slope*21,-Math.cos(h)*21)}this.traffic.setPlayerCar(car?.position);this.vehicle.update(car,this.position,dt,braking);if(car&&driving){this.vehicle.group.position.y+=this.floor;this.vehicle.group.rotation.set(Math.atan(this.slope),-car.heading*Math.PI/180,0,"YXZ")};if(!this.driveRenderer?.enabled)this.map?.triggerRepaint()}
   setEnvironment(env:CityEnvironment){
     this.environment=env
     const d=env.daylight,night=1-d;this.night=night;this.trees.daylight=d

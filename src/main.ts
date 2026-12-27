@@ -5,7 +5,7 @@ import {stepLift} from './precinct-steps'
 import {mountBike,ride,bindDial,type Bike} from './bike'
 import {localTip} from './conversation'
 import {ground,sampleSurface,overhead} from './elevation'
-import {bindSteering} from './touch'
+import {bindStick,steeringAxis} from './touch'
 import maplibregl, { type MapGeoJSONFeature } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import './style.css'
@@ -18,7 +18,7 @@ import { categories,mergePlaces,nearbyPlaces,osmPlaces,loadBusinessSnapshot,type
 import { getFootfall,nearestReading,crowdDensity,type Footfall } from './footfall'
 import { loadRoadProfile,nearestRoadReading,carDensity } from './road-profile'
 import { streetSegments,type StreetSegment } from './traffic'
-import { canDriveAt,laneIndex,onDeck,isRoad,parkNear,stepDrive,exitPosition,type VehicleState } from './driving'
+import { MAX_FORWARD,driveStep,canDriveAt,laneIndex,onDeck,isRoad,parkNear,stepDrive,exitPosition,type VehicleState } from './driving'
 import type {WorldData} from './drive-world'
 import {loadCityDetail,type CityDetail} from './city-detail'
 import {eventDates,eventPlaces,loadEvents,EVENTS_SOURCE,type EventSnapshot} from './events'
@@ -180,10 +180,10 @@ let walkSpeed=0,walkDirection=playerHeading
 let lastFrame = performance.now(), toastTimer: number | undefined
 let bike:Bike|undefined
 const dial=bindDial($('bike-dial'))
-const steering=bindSteering($('steer'))
+const stick=bindStick($('stick-zone'))
 let jumpQueued=false
 const pressed = new Set<string>()
-function releaseInputs(){pressed.clear();dial.reset();steering.reset();jumpQueued=false;document.querySelectorAll('.touch-controls .active').forEach(b=>b.classList.remove('active'))}
+function releaseInputs(){pressed.clear();dial.reset();stick.reset();jumpQueued=false;document.querySelectorAll('.touch-controls .active').forEach(b=>b.classList.remove('active'))}
 const seen = new Set<string>()
 try { for(const name of JSON.parse(localStorage.getItem('unwalked-seen')||'[]')) if(typeof name === 'string') seen.add(name) } catch {}
 const keyAlias: Record<string,string> = {arrowup:'w',arrowdown:'s',arrowleft:'a',arrowright:'d'}
@@ -238,10 +238,11 @@ function roadZoom(){
 function streetFloor(p:Location,heading:number,carMode:boolean){
  return sampleSurface(decks,p,surface.height,carMode,heading)
 }
+let roadCells=laneIndex([])
 function canTraverse(p:Location,h:number){
  const floor=streetFloor(p,h,true)
  if(!floor||!floor.deck&&insideArea(p,waterAreas))return false
- return canDriveAt(p,h,roads,q=>driveBlocked(q)||avatar.hitsRail(q,floor.height)||floor.height>.35&&!sampleSurface(decks,q,floor.height,true,h,false,.6,.35))
+ return canDriveAt(p,h,roadCells.nearby(p),q=>driveBlocked(q)||avatar.hitsRail(q,floor.height)||floor.height>.35&&!sampleSurface(decks,q,floor.height,true,h,false,.6,.35))
 }
 function footBlocked(p:Location){
  const floor=streetFloor(p,playerHeading,false)
@@ -328,7 +329,7 @@ function* refreshGeography(anchor:Location):Generator<void,void,void>{
   yield
   if(distance(anchor,position)>240){driveDataDirty=true;driveGeoAt=undefined;return}
   const spawning=!worldData.transport.length
-  buildings=next;footprintCells=cells;roads=nextRoads;waterAreas=nextWater;pierAreas=nextPiers
+  buildings=next;footprintCells=cells;roads=nextRoads;roadCells=laneIndex(roads,true);waterAreas=nextWater;pierAreas=nextPiers
   worldData={buildings,transport,segments:nextRoads,detail:cityDetail,water,parks}
   if(!avatar.nativeDriving)syncDecks(physicalWays(roads.filter(s=>s.bridge)),spawning)
   avatar.refreshDriving(worldData)
@@ -338,7 +339,7 @@ function* refreshGeography(anchor:Location):Generator<void,void,void>{
   yield
   navigation?.refresh(anchor);frontageCache.clear()
   yield
-  const pois=map.querySourceFeatures('openmaptiles',{sourceLayer:'poi'});const inLane=laneIndex(nextRoads,true)
+  const pois=map.querySourceFeatures('openmaptiles',{sourceLayer:'poi'});const inLane=roadCells
   avatar.setFurniture(pois,p=>inLane(p)||!!cityDetail?.road(p));avatar.setFacades(buildings);mappedPlaces=osmPlaces(pois);refreshPlaces()
   yield
   avatar.setStorefronts(allPlaces,cityDetail?cityDetail.nearBuildings(anchor,140):buildings)
@@ -629,13 +630,23 @@ function updateVehicleHud(){
   $('car-btn').innerHTML=driving?'▱ <span>Skateboard · G</span>':skating?'↟ <span>Walk · G</span>':'▰ <span>Summon car · G</span>'
   $('car-btn').setAttribute('aria-label',driving?'Switch to skateboard':skating?'Switch to walking':'Summon and enter car')
   $('walk-controls').hidden=driving;$('drive-controls').hidden=!driving
-  const runButton=document.querySelector<HTMLButtonElement>('[data-key="shift"]')
-  if(runButton){runButton.textContent=driving?'BRAKE':skating?'PUSH':'RUN';runButton.setAttribute('aria-label',driving?'Brake':skating?'Push faster':'Run')}
+  const primary=$('action-primary'),secondary=$('action-secondary')
+  primary.textContent=driving?'Drift':skating?'Push':'Run'
+  primary.dataset.key=driving?'drift':'shift'
+  secondary.hidden=!driving&&!skating
+  secondary.textContent=driving?'Brake':'Jump'
+  secondary.dataset.key=driving?' ':'j'
+
   }
   if(car&&driving){
     const speed=Math.round(Math.abs(car.speed)*3.6)
     $('speed-value').textContent=String(speed);$('gear-value').textContent=car.speed<-.2?'R':car.speed>.2?'D':'N'
-    $('speed-fill').style.width=Math.min(100,speed/55*100)+'%'
+    $('speed-fill').style.width=Math.min(100,Math.abs(car.speed)/MAX_FORWARD*100)+'%'
+    const feedback=$('drive-feedback'),charge=car.charge??0
+    const boost=(car.boost??0)>0
+    $('drive-panel').classList.toggle('boost',boost)
+    feedback.hidden=!boost&&!charge&&!car.impact
+    feedback.textContent=boost?'BOOST':charge>=.44?'RELEASE · BOOST':charge?'DRIFT '+Math.round(charge/.44*100)+'%':car.impact?'CONTACT':''
     $('integrity-value').textContent=Math.round(100*(1-(car.damage||0)))+'%'
     const signal=avatar?.trafficSignal(position,car.heading)
     const rule=$('traffic-rule');rule.textContent=signal?(signal.green?'● Green · proceed if clear':signal.amber?'● Amber · prepare to stop':'● Red · stop'):'Keep left · give way to trams'
@@ -674,6 +685,11 @@ function syncTransport(){
   avatar.update(position,playerHeading,false,false,0,cameraHeading);avatar.setVehicle(car,driving,0,false)
   avatar.setBike(bike);startDriveView();updateVehicleHud();follow();updateHud();lastCandidateUpdate=0
 }
+function stopMotion(){
+ if(car)Object.assign(car,{speed:0,charge:0,boost:0,slip:0,impact:0,steering:0,slide:0})
+ if(skate){skate.speed=0;skate.buffer=0}
+ walkSpeed=0;stopBike()
+}
 function stopBike(){
  if(bike)Object.assign(bike,{speed:0,steer:0,lean:0,rollRate:0,fork:0,acceleration:0,brake:0})
 }
@@ -697,7 +713,7 @@ function toggleBike(){
 }
 function mountSkateboard(){
   driving=false;skating=true;pendingSkate=false;skate={position:{...position},heading:playerHeading,speed:0};releaseInputs()
-  notice(matchMedia('(pointer: coarse)').matches?'Skateboard · Hold PUSH to roll, tap JUMP to ollie':'Skateboard · Shift to push, J to jump, Space to brake')
+  notice(matchMedia('(pointer: coarse)').matches?'Drag to steer · Pull down to brake · Push or Jump':'Skateboard · Shift to push, J to jump, Space to brake')
   syncTransport()
 }
 function switchFromCar(){
@@ -723,15 +739,17 @@ function toggleCar(){
   $('camera-btn').innerHTML='◉ <span>Close</span>'
   surface=sampleSurface(decks,car.position,0,true,car.heading,true)??ground
   position={...car.position};cameraHeading=car.heading;playerHeading=car.heading;releaseInputs()
-  notice(matchMedia('(pointer: coarse)').matches?'Slide to steer · Hold GO to drive':'Car summoned · WASD to drive, Space to brake · G for skateboard')
+  notice(matchMedia('(pointer: coarse)').matches?'Drag up to drive · Down to reverse · Hold Drift through turns':'Car summoned · WASD to drive, Shift to drift · Space to brake')
   syncTransport()
 }
 function frame(now: number) {
   const rawDt=Math.max(0,(now-lastFrame)/1000),dt=Math.min(0.16,rawDt);lastFrame=now
   if(ready && !overview && !$<HTMLDialogElement>('help').open) {
     const turn=(pressed.has('e')?1:0)-(pressed.has('q')?1:0)
-    const f=(pressed.has('w')?1:0)-(pressed.has('s')?1:0)
-    const r=(pressed.has('d')?1:0)-(pressed.has('a')?1:0)
+    const thumb=stick.read()
+    const back=skating&&thumb.forward<-.2
+    const f=((pressed.has('w')?1:0)-(pressed.has('s')?1:0))||(back?0:thumb.forward)
+    const r=((pressed.has('d')?1:0)-(pressed.has('a')?1:0))||(driving?steeringAxis(thumb.right):thumb.right)
     const running=pressed.has('shift')
     let moved=false
     if(bike){
@@ -752,24 +770,26 @@ function frame(now: number) {
       avatar.drawDriving(cameraHeading,bike.speed,false,dt,blockAt,rawDt,false)
     }else if(driving&&car){
       const prior=car.position
-      const braking=pressed.has(' ')||running||pendingSkate
+      const drift=pressed.has('drift')||running
+      const braking=pressed.has(' ')||pendingSkate||(running&&Math.abs(r)<.2&&!car.charge)
       let next={...car,hit:false},remaining=dt
       while(remaining>0){
-        const step=Math.min(remaining,.025);remaining-=step
+        const step=driveStep(remaining,next.speed);remaining-=step
         const previous=next.position,velocity=next.speed
-        next=stepDrive(next,{throttle:f,steering:steering.value()||r,brake:braking},step,canTraverse)
-        if(!isRoad(next.position,roads))next.speed*=Math.exp(-step*1.5)
+        next=stepDrive(next,{throttle:f,steering:r,brake:braking,drift},step,canTraverse)
+        if(!isRoad(next.position,roadCells.nearby(next.position)))next.speed*=Math.exp(-step*.32)
         const hit=Math.abs(velocity)>.2?avatar.trafficImpact(previous,next.position,next.heading,velocity):undefined
         if(hit&&Math.abs(velocity)>.2){
           next.damage=Math.min(1,(next.damage||0)+hit.strength*(hit.kind==='pedestrian'?.025:.13))
-          next.speed=hit.kind==='pedestrian'?velocity*.6:-velocity*.20
+          next.impact=Math.min(1,Math.abs(velocity)/16);next.boost=0;next.charge=0;next.slip=0
+          next.speed=hit.kind==='pedestrian'?velocity*.6:-velocity*.12
           if(hit.kind!=='pedestrian')next.position=previous
           if(now-lastImpact>1200){lastImpact=now;notice(hit.kind==='pedestrian'?'Pedestrian collision · slow down':hit.kind==='tram'?'Tram collision · give way':'Vehicle collision · damage sustained')}
           break
         }
         surface=streetFloor(next.position,next.heading,true)??surface
-        if(next.hit){next.damage=Math.min(1,(next.damage||0)+Math.abs(velocity)*.007);next.speed=-velocity*.16
-          if(now-lastImpact>1300){lastImpact=now;notice('Impact · reverse to clear the obstacle')}break}
+        if(next.hit){next.damage=Math.min(1,(next.damage||0)+Math.abs(velocity)*.004);next.speed=-velocity*.08
+          if(Math.abs(velocity)>5&&now-lastImpact>1300){lastImpact=now;notice('Impact · reverse to clear the obstacle')}break}
       }
       car=next;position=car.position;driven+=distance(prior,position)
       playerHeading=car.heading
@@ -788,10 +808,10 @@ function frame(now: number) {
     if(skating&&skate){
       const prior=position,desired=f||r?direction(f,r,cameraHeading):undefined
       let remaining=dt
-      while(remaining>0){const step=Math.min(remaining,.025);remaining-=step;skate=stepSkate(skate,desired,pressed.has(' '),running,step,footBlocked,jumpQueued);jumpQueued=false;surface=streetFloor(skate.position,skate.heading,false)??surface}
+      while(remaining>0){const step=Math.min(remaining,.025);remaining-=step;skate=stepSkate(skate,desired,back||pressed.has(' '),running,step,footBlocked,jumpQueued);jumpQueued=false;surface=streetFloor(skate.position,skate.heading,false)??surface}
       position=skate.position;playerHeading=skate.heading;moved=distance(prior,position)>.001;skated+=distance(prior,position)
     }else {
-      const targetSpeed=(f||r)?(running?5.8:2.35):0
+      const targetSpeed=Math.min(1,Math.hypot(f,r))*(running?5.8:2.35)
       walkSpeed=targetSpeed>walkSpeed?Math.min(targetSpeed,walkSpeed+dt*12):Math.max(targetSpeed,walkSpeed-dt*16)
       if(f||r)walkDirection=direction(f,r,cameraHeading)
       playerHeading=(playerHeading+((walkDirection-playerHeading+540)%360-180)*(1-Math.exp(-dt*15))+360)%360
@@ -809,7 +829,7 @@ function frame(now: number) {
     applyFloor()
     avatar.update(position,playerHeading,moved,running,dt,cameraHeading);avatar.setVehicle(car,false,dt,false)
     if(turn||moved)follow()
-    if(avatar.nativeDriving)avatar.drawDriving(cameraHeading,0,wideView,dt,blockAt,rawDt,false)
+    if(avatar.nativeDriving)avatar.drawDriving(cameraHeading,skate?.speed??0,wideView,dt,blockAt,rawDt,false)
     }
     if(now-lastSignUpdate>65){lastSignUpdate=now;updateWorldSigns(now)}
     if(now-lastBuildings>1000){lastBuildings=now;loadBuildings()}
@@ -820,7 +840,7 @@ function frame(now: number) {
 }
 function setOverview(value: boolean) {
   if(!ready)return
-  overview=value;if(value){frameWork.cancel('geography');frameWork.cancel('terrain')}if(value&&avatar.nativeDriving)stopDriveView();if(car)car.speed=0;if(skate)skate.speed=0;stopBike();pendingSkate=false;updateVehicleHud();$('pins-btn').hidden=value;$('world-signs').hidden=value||!$<HTMLInputElement>('show-pointers').checked;$('interact-place').hidden=true;releaseInputs();$('map-tip').hidden=!value;$('minimap-btn').hidden=value
+  overview=value;if(value){frameWork.cancel('geography');frameWork.cancel('terrain')}if(value&&avatar.nativeDriving)stopDriveView();stopMotion();pendingSkate=false;updateVehicleHud();$('pins-btn').hidden=value;$('world-signs').hidden=value||!$<HTMLInputElement>('show-pointers').checked;$('interact-place').hidden=true;releaseInputs();$('map-tip').hidden=!value;$('minimap-btn').hidden=value
   setStreetDetail(map,!value);avatar.setWorldDetail(!value);map.setLayoutProperty('city-places','visibility',value?'visible':'none');updatePlaceMap()
   $('camera-btn').hidden=value||!!bike
   $('toggle-view').innerHTML=value?'↙ <span>Walk</span>':'⌗ <span>Map</span>'
@@ -892,7 +912,7 @@ function installControls() {
   $('talk').onclick=talk
   $('chat-close').onclick=dismissChat
   window.addEventListener('keydown',e=>{
-    if(e.target instanceof HTMLElement && (e.target.closest('input,select,textarea')||e.target.isContentEditable||(e.target.closest('button,a,dialog')&&[' ','Enter'].includes(e.key)&&!((bike||driving)&&e.key===' '))))return
+    if(e.target instanceof HTMLElement && (e.target.closest('input,select,textarea')||e.target.isContentEditable||(e.target.closest('button,a,dialog')&&[' ','Enter'].includes(e.key)&&!((bike||driving||skating)&&e.key===' '))))return
     const key=keyAlias[e.key.toLowerCase()]||e.key.toLowerCase()
     if(['w','a','s','d','q','e','shift','m','c','f','g','r','l','j','t','b',' '].includes(key)){
       if($<HTMLDialogElement>('help').open)return
@@ -911,21 +931,31 @@ function installControls() {
     }
   })
   window.addEventListener('keyup',e=>pressed.delete(keyAlias[e.key.toLowerCase()]||e.key.toLowerCase()))
-  window.addEventListener('blur',()=>{releaseInputs();stopBike()})
+  window.addEventListener('blur',()=>{releaseInputs();stopMotion()})
   window.addEventListener('focus',()=>{lastCandidateUpdate=lastObstacles=0;updateWorldSigns()})
-  document.addEventListener('visibilitychange',()=>{if(document.hidden){releaseInputs();stopBike()}else if(ready){updateEnvironment(true);refreshFeeds();renderActivity()}})
+  document.addEventListener('visibilitychange',()=>{if(document.hidden){releaseInputs();stopMotion()}else if(ready){updateEnvironment(true);refreshFeeds();renderActivity()}})
   window.addEventListener('online',()=>{if(ready)refreshFeeds(true)})
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-key]')) {
-    const key=btn.dataset.key!
-    const stop=()=>{pressed.delete(key);btn.classList.remove('active')}
-    btn.addEventListener('pointerdown',e=>{e.preventDefault();if(!overview){btn.setPointerCapture(e.pointerId);if(key==='j')jumpQueued=true;pressed.add(key);btn.classList.add('active')}})
+    let owner:number|undefined,key=''
+    const stop=(e:PointerEvent)=>{
+      if(e.pointerId!==owner)return
+      owner=undefined;pressed.delete(key);btn.classList.remove('active')
+    }
+    btn.addEventListener('pointerdown',e=>{
+      e.preventDefault()
+      if(overview||!ready||btn.classList.contains('active'))return
+      owner=e.pointerId;key=btn.dataset.key!
+      btn.setPointerCapture(owner)
+      if(key==='j')jumpQueued=true
+      pressed.add(key);btn.classList.add('active')
+    })
     btn.addEventListener('pointerup',stop);btn.addEventListener('pointercancel',stop);btn.addEventListener('lostpointercapture',stop)
     btn.addEventListener('contextmenu',e=>e.preventDefault())
   }
   let drag: {id:number;x:number}|undefined
   const orbitSurface=$('app')
   orbitSurface.addEventListener('pointerdown',e=>{
-    if(overview||driving||bike||!ready||e.button!==0||e.target instanceof Element&&e.target.closest('button,a,aside,header,footer,dialog,.hud-panel,.touch-controls,.maplibregl-ctrl'))return
+    if(drag||overview||driving||bike||!ready||e.button!==0||e.target instanceof Element&&e.target.closest('button,a,aside,header,footer,dialog,.hud-panel,.touch-controls,.maplibregl-ctrl'))return
     drag={id:e.pointerId,x:e.clientX};orbitSurface.setPointerCapture(e.pointerId)
   })
   orbitSurface.addEventListener('pointermove',e=>{
@@ -954,7 +984,7 @@ function installControls() {
   $('pins-btn').onclick=()=>setPointers(!$<HTMLInputElement>('show-pointers').checked)
   $('show-pointers').addEventListener('change',()=>setPointers($<HTMLInputElement>('show-pointers').checked))
   $('events-btn').addEventListener('click',()=>{selectedPlace=undefined;$<HTMLInputElement>('place-search').value='';$<HTMLSelectElement>('place-filter').value='events';lastCandidateUpdate=0;setTab('places');updatePlaceMap()})
-  $('help-btn').addEventListener('click',()=>{releaseInputs();if(car)car.speed=0;if(skate)skate.speed=0;stopBike();$<HTMLDialogElement>('help').showModal()})
+  $('help-btn').addEventListener('click',()=>{releaseInputs();stopMotion();$<HTMLDialogElement>('help').showModal()})
   $('retry-btn').addEventListener('click',()=>location.reload())
 }
 async function initialize() {

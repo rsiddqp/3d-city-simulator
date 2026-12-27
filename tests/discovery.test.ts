@@ -33,7 +33,7 @@ test('event index uses real dated local coordinates; expired events disappear us
 test('skateboard accelerates, coasts and brakes without crossing obstacles',()=>{
  let s={position:START,heading:90,speed:0}
  for(let i=0;i<80;i++)s=stepSkate(s,90,false,false,.05,()=>false)
- assert.ok(s.speed>4&&s.speed<=4.8);assert.ok(distance(START,s.position)>10)
+ assert.ok(s.speed>7&&s.speed<=7.2);assert.ok(distance(START,s.position)>10)
  const glide=stepSkate(s,undefined,false,false,.05,()=>false)
  assert.ok(glide.speed<s.speed&&glide.speed>4)
  const stopped=stepSkate(glide,90,false,false,.05,()=>true)

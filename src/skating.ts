@@ -1,3 +1,4 @@
+import {glide} from './glide.ts'
 import {move,type Location} from './geo.ts'
 import type {Place} from './places.ts'
 
@@ -22,26 +23,35 @@ export function obstacleHeight(p:Location){
  }
  return 0
 }
-export type SkateState={position:Location;heading:number;speed:number;height?:number;vy?:number}
+export type SkateState={position:Location;heading:number;speed:number;height?:number;vy?:number;buffer?:number;grace?:number;slide?:number}
 export function stepSkate(state:SkateState,desired:number|undefined,brake:boolean,boost:boolean,dt:number,blocked:(p:Location)=>boolean,jump=false):SkateState{
  dt=Math.max(0,Math.min(.05,dt))
- const goal=brake?0:boost?11:desired===undefined?0:4.8
- const rate=brake?13:boost?8:desired===undefined?1.25:state.speed>goal?1.9:3.8
+ const goal=brake?0:boost?15:desired===undefined?0:7.2
+ const rate=brake?16:boost?10:desired===undefined?.68:state.speed>goal?1.05:5.6
  let speed=state.speed<goal?Math.min(goal,state.speed+rate*dt):Math.max(goal,state.speed-rate*dt)
  let heading=state.heading
  const floor=obstacleHeight(state.position),height=state.height??floor
  const grounded=height<=floor+.001
  if(desired!==undefined){
   const delta=(desired-heading+540)%360-180
-  heading=(heading+Math.sign(delta)*Math.min(Math.abs(delta),(grounded?240:75)*dt)+360)%360
+  heading=(heading+Math.sign(delta)*Math.min(Math.abs(delta),(grounded?270:125)*dt)+360)%360
  }
- let vy=(jump&&grounded?4.4:state.vy??0)-11*dt
+ const buffer=jump?.16:Math.max(0,(state.buffer??0)-dt)
+ const grace=grounded?.1:Math.max(0,(state.grace??0)-dt)
+ const launch=buffer>0&&grace>0
+ let vy=(launch?5.35:state.vy??0)-11.8*dt
  let y=height+vy*dt
- let position=move(state.position,heading,speed*dt)
- if(blocked(position)||obstacleHeight(position)>Math.max(y,height)+.001){
-  position=state.position;speed=0
+ const free=(p:Location)=>!blocked(p)&&obstacleHeight(p)<=Math.max(y,height)+.015
+ let position=move(state.position,heading,speed*dt),slide=0
+ if(!free(position)){
+  const path=glide(state.position,heading,speed*dt,state.slide??0,free)
+  if(path){
+   position=path.point;slide=path.offset
+   heading=(heading+Math.sign(slide)*Math.min(Math.abs(slide),dt*310)+360)%360
+   speed*=Math.exp(-dt*(Math.abs(slide)>60?1.8:.47))
+  }else{position=state.position;speed=0}
  }
  const ground=obstacleHeight(position)
  if(y<=ground){y=ground;vy=0}
- return {position,heading,speed,height:y,vy}
+ return {position,heading,speed,height:y,vy,slide,buffer:launch?0:buffer,grace:launch?0:grace}
 }

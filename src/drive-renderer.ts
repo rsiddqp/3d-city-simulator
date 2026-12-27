@@ -1,3 +1,4 @@
+import type {VehicleState} from './driving'
 import {CityLight} from './city-light'
 import {slope,along} from './relief'
 import type {Bike} from './bike'
@@ -30,6 +31,8 @@ export class DriveRenderer {
  private highSun?:THREE.DirectionalLight
  private quality:0|1|2=0
  private skyDome:THREE.Mesh
+ car?:VehicleState
+ private motion=matchMedia('(prefers-reduced-motion: reduce)')
  bike?:Bike
  private cockpit?:Handlebars
  private pitch=0
@@ -181,7 +184,12 @@ void main(){
   if(!this.active)return
   this.resize();this.world.update(p);this.updateRain(dt)
   const bike=this.bike
-  const wantedFov=bike?(this.camera.aspect<.8?90:72)+bike.speed*.44:driving?(this.camera.aspect<.75?65:57):(this.camera.aspect<.75?72:66);const nextFov=this.camera.fov+(wantedFov-this.camera.fov)*(1-Math.exp(-6*Math.max(.016,dt)));if(Math.abs(nextFov-this.camera.fov)>.03){this.camera.fov=nextFov;this.camera.updateProjectionMatrix()}
+  const reduced=this.motion.matches
+  const baseFov=bike?(this.camera.aspect<.8?90:72):driving?(this.camera.aspect<.75?65:57):(this.camera.aspect<.75?72:66)
+  const speedFov=bike?bike.speed*.44:driving?Math.min(10,Math.abs(speed)*.4)+(this.car?.boost?5:0):Math.min(6,speed*.4)
+  const wantedFov=baseFov+(reduced?0:speedFov)
+  const nextFov=this.camera.fov+(wantedFov-this.camera.fov)*(1-Math.exp(-5*dt))
+  if(Math.abs(nextFov-this.camera.fov)>.005){this.camera.fov=nextFov;this.camera.updateProjectionMatrix()}
   if(rawDt>0&&rawDt<.5){
    const ms=rawDt*1000;this.smoothFrame=this.smoothFrame*.95+ms*.05
    this.frameSamples.push(ms);if(this.frameSamples.length>120)this.frameSamples.shift()
@@ -193,11 +201,11 @@ void main(){
    this.pitch+=(Math.atan(this.grade+along(this.incline,bike.heading))-this.pitch)*(1-Math.exp(-9*dt))
    // The head follows the inside of the bend and stays more upright than
    // the frame. Weight transfer pitches the view on acceleration and braking.
-   const yaw=heading*Math.PI/180,shift=.48*Math.sin(bike.lean)
-   const bob=.006*Math.sin(bike.travel*2.65)*Math.min(1,bike.speed)
-   const transfer=Math.max(-.06,Math.min(.025,bike.acceleration*.008))
-   this.camera.position.set(Math.cos(yaw)*shift,this.elevation+1.58+bob+transfer-.36*(1-Math.cos(bike.lean)),Math.sin(yaw)*shift)
-   this.camera.rotation.set(this.pitch-.099+transfer*.75,-yaw-bike.lean*.105,-bike.lean*.44,'YXZ')
+   const yaw=heading*Math.PI/180,shift=reduced?0:.48*Math.sin(bike.lean)
+   const bob=reduced?0:.006*Math.sin(bike.travel*2.65)*Math.min(1,bike.speed)
+   const transfer=reduced?0:Math.max(-.06,Math.min(.025,bike.acceleration*.008))
+   this.camera.position.set(Math.cos(yaw)*shift,this.elevation+1.58+bob+transfer-(reduced?0:.36*(1-Math.cos(bike.lean))),Math.sin(yaw)*shift)
+   this.camera.rotation.set(this.pitch-.099+transfer*.75,-yaw-(reduced?0:bike.lean*.105),reduced?0:-bike.lean*.44,'YXZ')
    this.camera.updateMatrixWorld()
    this.riding=true
   }else{
@@ -224,7 +232,10 @@ void main(){
   if(performance.now()-this.lastMetrics>1000){this.lastMetrics=performance.now();this.container.dataset.resolutionScale=this.ratio.toFixed(2);this.container.dataset.frameTime=this.smoothFrame.toFixed(1);const sorted=[...this.frameSamples].sort((a,b)=>a-b);this.container.dataset.frameP95=(sorted[Math.floor((sorted.length-1)*.95)]||0).toFixed(1);this.container.dataset.drawCalls=String(this.renderer.info.render.calls);this.container.dataset.triangles=String(this.renderer.info.render.triangles)}
  }
  private chase(p:Location,heading:number,wide:boolean,speed:number,driving:boolean,dt:number,blocked:(p:Location)=>boolean){
-  const target=chaseState(heading,wide,speed,driving)
+  const motion=!this.motion.matches
+  const target=chaseState(heading,wide,motion?speed:0,driving)
+  if(motion&&!driving)target.distance+=Math.min(1,speed*.067)
+  if(motion&&driving)target.lookAhead+=Math.min(2,Math.abs(speed)*.08)
   if(this.camera.aspect<.75){target.distance*=1.27;target.height*=1.15;target.lookAhead+=1.1}
   this.state=this.state?smoothChase(this.state,target,Math.min(.1,dt)):target
   const s=this.state,rad=s.heading*Math.PI/180,fx=Math.sin(rad),fz=-Math.cos(rad)
@@ -233,7 +244,7 @@ void main(){
   let safe=s.distance
   for(let d=2;d<=s.distance;d+=.8){if(blocked(move(p,s.heading+180,d))){safe=Math.max(2,d-.8);break}}
   if(safe<s.distance)this.state.distance=safe
-  const height=driving?s.height:Math.min(s.height,1.1+safe*.39)
+  const height=driving?s.height-(motion?(this.car?.impact??0)*.12:0):Math.min(s.height,1.1+safe*.39)
   this.camPoint.set(-fx*safe,Math.min(this.ceiling-1.15,this.elevation+height-this.grade*safe*.6),-fz*safe)
   this.look.set(fx*s.lookAhead,this.elevation+this.grade*s.lookAhead*.6+(driving?.85:1.85)+s.height*.025,fz*s.lookAhead)
   // Reveal the skyline while keeping the feet in frame on foot.

@@ -1,15 +1,17 @@
+import {glide} from './glide.ts'
 import {halfWidth,walkerDistance} from './evan-walker.ts'
 import { distance,move,inBounds,type Location } from './geo.ts'
 import { bearing,closestOnPath } from './navigation.ts'
 import type { StreetSegment } from './traffic.ts'
 
-export type VehicleState = {position:Location;heading:number;speed:number;steering:number;damage?:number}
-export type DriveInput = {throttle:number;steering:number;brake:boolean}
+export type VehicleState = {position:Location;heading:number;speed:number;steering:number;damage?:number;slip?:number;charge?:number;boost?:number;impact?:number;slide?:number}
+export type DriveInput = {throttle:number;steering:number;brake:boolean;drift?:boolean}
 export type DriveResult = VehicleState & {hit:boolean}
 const clamp=(n:number,a:number,b:number)=>Math.max(a,Math.min(b,n))
 const approach=(n:number,target:number,step:number)=>n<target?Math.min(target,n+step):Math.max(target,n-step)
-export const MAX_FORWARD=15.3 // 55 km/h
-export const MAX_REVERSE=4.2
+export const MAX_FORWARD=25 // 90 km/h
+export const BOOST_SPEED=32
+export const MAX_REVERSE=6
 export function roadDistance(p:Location,segment:StreetSegment){
  const scale=111195*Math.cos(p.lat*Math.PI/180)
  const ax=(segment.a.lng-p.lng)*scale,az=(segment.a.lat-p.lat)*111195
@@ -35,10 +37,10 @@ export function canFitCar(p:Location,heading:number,roads:StreetSegment[],blocke
 }
 /** Keep the chassis inside the mapped carriageway, allowing minor seam error. */
 export function canDriveAt(p:Location,heading:number,roads:StreetSegment[],blocked:(p:Location)=>boolean){
- if(!inBounds(p)||blocked(p)||!isRoad(p,roads,.45))return false
+ if(!inBounds(p)||blocked(p)||!isRoad(p,roads,-.45))return false
  for(const front of [-1.95,1.95])for(const side of [-.87,.87]){
   const corner=move(move(p,heading,front),heading+90,side)
-  if(!inBounds(corner)||blocked(corner)||!isRoad(corner,roads,-.45))return false
+  if(!inBounds(corner)||blocked(corner)||!isRoad(corner,roads,-1.45))return false
  }
  return true
 }
@@ -62,19 +64,49 @@ export function parkNear(p:Location,roads:StreetSegment[],blocked:(p:Location)=>
  }
  return candidates.sort((a,b)=>a.score-b.score)[0]?.car
 }
+// Keep the swept distance below the width of a kerb or skate rail gap.
+export function driveStep(remaining:number,speed:number){
+ return Math.min(remaining,.025,.375/(Math.abs(speed)+.5))
+}
 export function stepDrive(car:VehicleState,input:DriveInput,dt:number,allowed:(p:Location,heading:number)=>boolean):DriveResult{
  dt=clamp(dt,0,.05)
  const throttle=clamp(input.throttle,-1,1)
+ const steering=approach(car.steering,clamp(input.steering,-1,1),dt*8.5)
+ const drifting=input.drift&&!input.brake&&car.speed>6&&Math.abs(steering)>.23
+ const slip=approach(car.slip??0,drifting?steering*28:0,dt*(drifting?80:108))
+ const building=drifting?dt*(.68+Math.abs(steering)*.65):0
+ const charge=input.drift&&!input.brake&&throttle>=0&&car.speed>6?Math.min(1,(car.charge??0)+building):0
+ const release=!input.drift&&!input.brake&&throttle>=0&&(car.charge??0)>=.44
+ const boost=input.brake||throttle<0||drifting?0:release?.68+.52*(car.charge??0):Math.max(0,(car.boost??0)-dt)
  let speed=car.speed
- const steering=approach(car.steering,clamp(input.steering,-1,1),dt*5)
- if(input.brake) speed=approach(speed,0,dt*12)
- else if(throttle>0)speed=approach(speed,MAX_FORWARD,dt*(speed<0?9:4.5))
- else if(throttle<0)speed=approach(speed,-MAX_REVERSE,dt*(speed>0?9:2.7))
- else speed=approach(speed,0,dt*1.65)
- const heading=(car.heading+steering*Math.sign(speed)*Math.min(66,Math.abs(speed)*19,440/Math.max(4,Math.abs(speed)))*dt+360)%360
- const next=move(car.position,heading,speed*dt)
- if(Math.abs(speed)>.01&&!allowed(next,heading)) return {...car,speed:0,steering,hit:true}
- return {...car,position:next,heading,speed,steering,hit:false}
+ if(input.brake)speed=approach(speed,0,dt*18)
+ else if(boost>0)speed=approach(speed,BOOST_SPEED,dt*15)
+ else if(throttle>0)speed=approach(speed,MAX_FORWARD,dt*(speed<0?15:speed>MAX_FORWARD?4:8.6)*throttle)
+ else if(throttle<0)speed=approach(speed,-MAX_REVERSE,dt*(speed>0?16:5)*-throttle)
+ else speed=approach(speed,0,dt*1.35)
+ if(drifting)speed=approach(speed,0,dt*2.4)
+ const yaw=Math.min(98,Math.abs(speed)*25,1050/Math.max(5,Math.abs(speed)))*(drifting?1.55:1)
+ const heading=(car.heading+steering*Math.sign(speed)*yaw*dt+360)%360
+ const travel=speed*dt,course=heading-slip
+ const position=move(car.position,course,travel)
+ const impact=Math.max(0,(car.impact??0)-dt*3.8)
+ if(Math.abs(travel)<1e-6||allowed(position,heading))
+  return {...car,position,heading,speed,steering,charge,slip,boost,impact,slide:0,hit:false}
+ // A turn can clip the front bumper even when the current pose still fits.
+ // Test the whole chassis for each alternative, including the original yaw.
+ let fit=car.heading
+ const path=glide(car.position,course,travel,car.slide||-steering,(p,offset)=>{
+  const h=(heading+clamp(offset,-145*dt,145*dt)+360)%360
+  if(allowed(p,h)){fit=h;return true}
+  return allowed(p,car.heading)
+ })
+ if(path){
+  const hard=Math.abs(path.offset)>60
+  return {...car,position:path.point,heading:fit,steering,
+   slide:path.offset,speed:speed*Math.exp(-dt*(hard?3.8:.65)),slip:0,charge:0,boost:hard?0:boost,
+   impact:Math.max(impact,Math.min(hard?.68:.16,Math.abs(speed)/35)),hit:false}
+ }
+ return {...car,speed:0,steering,slip:0,charge:0,boost:0,impact:Math.max(impact,Math.abs(speed)/BOOST_SPEED),hit:true}
 }
 export function exitPosition(car:VehicleState,blocked:(p:Location)=>boolean,roads:StreetSegment[]):Location|undefined{
  const candidates=[2.15,3.4,4.8].flatMap(m=>[-90,90].map(a=>move(car.position,car.heading+a,m)))
@@ -87,14 +119,16 @@ export function laneIndex(segments:StreetSegment[],includeCycles:boolean|'decks'
  const cells=new Map<string,StreetSegment[]>(),cell=(v:number)=>Math.floor(v*2500)
  for(const s of segments){
   if(s.kind==='path'&&!(includeCycles==='decks'?s.bridge:includeCycles&&(s.cycle||s.bridge)))continue
-  const pad=(s.width/2+2)/87000
+  const pad=(s.width/2+4)/87000
   for(let x=cell(Math.min(s.a.lng,s.b.lng)-pad);x<=cell(Math.max(s.a.lng,s.b.lng)+pad);x++)
    for(let y=cell(Math.min(s.a.lat,s.b.lat)-pad);y<=cell(Math.max(s.a.lat,s.b.lat)+pad);y++){
     const key=x+':'+y,list=cells.get(key)||[]
     list.push(s);cells.set(key,list)
    }
  }
- return (p:Location,accept?:(s:StreetSegment)=>boolean)=>!!cells.get(cell(p.lng)+':'+cell(p.lat))?.some(s=>roadDistance(p,s)<s.width/2+.55&&(!accept||accept(s)))
+ const empty:StreetSegment[]=[]
+ const nearby=(p:Location)=>cells.get(cell(p.lng)+':'+cell(p.lat))??empty
+ return Object.assign((p:Location,accept?:(s:StreetSegment)=>boolean)=>nearby(p).some(s=>roadDistance(p,s)<s.width/2+.55&&(!accept||accept(s))),{nearby})
 }
 export function onDeck(p:Location,bridges:StreetSegment[],vehicle=false){
  return bridges.some(s=>s.bridge&&s.kind!=='rail'&&(!vehicle||s.kind==='road')&&(

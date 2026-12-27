@@ -7,8 +7,8 @@
   <meta name="description" content="Explore Melbourne on foot or by car in an interactive, live geography-powered city simulator.">
   <title>Unwalked — Melbourne</title>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
-  <script type="module" crossorigin src="./assets/index-DBIOSPS4.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-C8cvWGLa.css">
+  <script type="module" crossorigin src="./assets/index-DCRcfxyC.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-vCf4KkwM.css">
 </head>
 <body>
   <main id="app">
@@ -69,31 +69,25 @@
     <div class="map-tip" id="map-tip" hidden>Select a venue marker or click open ground to relocate · M to return</div>
     <section id="drive-panel" class="drive-panel hud-panel" hidden aria-label="Vehicle speed">
       <div class="speed-line"><strong id="speed-value">0</strong><span>km/h</span><b id="gear-value">N</b></div>
-      <div class="speed-track"><i id="speed-fill"></i></div><div class="integrity"><small>Condition</small><b id="integrity-value">100%</b><button id="repair-car" title="Repair when stopped (R)">Repair</button></div><small id="traffic-rule">Keep left · give way to trams</small>
+      <div class="speed-track"><i id="speed-fill"></i></div><strong id="drive-feedback" hidden></strong><div class="integrity"><small>Condition</small><b id="integrity-value">100%</b><button id="repair-car" title="Repair when stopped (R)">Repair</button></div><small id="traffic-rule">Keep left · give way to trams</small>
     </section>
     <footer class="bottom">
       <div class="compass hud-panel"><span class="compass-arrow" id="compass-arrow">↑</span><div><strong id="heading">N · 0°</strong><small>Heading</small></div></div>
       <div id="walk-controls" class="controls hud-panel"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Walk</span><span><kbd>Q</kbd><kbd>E</kbd> Orbit</span><span><kbd>SHIFT</kbd> Run</span><span><kbd>M</kbd> Map</span><span><kbd>C</kbd> View</span><span><kbd>G</kbd> Transport</span></div>
-      <div id="drive-controls" class="controls hud-panel" hidden><span><kbd>W</kbd><kbd>S</kbd> Throttle / reverse</span><span><kbd>A</kbd><kbd>D</kbd> Steer</span><span><kbd>SPACE</kbd> Brake</span><span><kbd>G</kbd> Skateboard</span><span><kbd>M</kbd> Map</span></div>
+      <div id="drive-controls" class="controls hud-panel" hidden><span><kbd>W</kbd><kbd>S</kbd> Throttle / reverse</span><span><kbd>A</kbd><kbd>D</kbd> Steer</span><span><kbd>SHIFT</kbd> Drift</span><span><kbd>SPACE</kbd> Brake</span><span><kbd>G</kbd> Skateboard</span><span><kbd>M</kbd> Map</span></div>
       <button id="reset-btn" class="hud-panel reset-btn" title="Return to Flagstaff Gardens">↺ <span>Reset</span></button>
     </footer>
     <div id="bike-dial" aria-label="Hold to accelerate, slide sideways to steer and down to brake" hidden>
       <strong>GO</strong><i>‹</i><i>›</i><b>BRAKE</b><em></em>
     </div>
     <section class="touch-controls" aria-label="Touch movement controls">
-      <div class="wheel" id="steer" aria-label="Slide left or right to steer">◀<i>↔</i>▶</div>
-      <div class="pedals">
-        <button data-key="s" aria-label="Reverse">REV</button>
-        <button data-key=" " aria-label="Brake">STOP</button>
-        <button data-key="w" aria-label="Accelerate">GO</button>
+      <div id="stick-zone" aria-label="Drag to move or steer">
+        <div class="stick-ring"><svg viewBox="0 0 100 100" aria-hidden="true"><path d="M44 13l6-6 6 6 M44 87l6 6 6-6 M13 44l-6 6 6 6 M87 44l6 6-6 6"/></svg><div class="stick-knob"></div></div>
       </div>
-      <div class="dpad">
-        <button data-key="w" class="up" aria-label="Walk forward">▲</button>
-        <button data-key="a" class="left" aria-label="Walk left">◀</button>
-        <button data-key="s" class="down" aria-label="Walk backward">▼</button>
-        <button data-key="d" class="right" aria-label="Walk right">▶</button>
+      <div class="actions">
+        <button id="action-secondary" data-key="j" hidden>Jump</button>
+        <button id="action-primary" data-key="shift">Run</button>
       </div>
-      <div class="orbit"><button data-key="j" aria-label="Jump">JUMP</button><button data-key="q" aria-label="Orbit left">↶</button><button data-key="e" aria-label="Orbit right">↷</button><button data-key="shift" aria-label="Run">RUN</button></div>
     </section>
     <button class="hud-panel" id="talk" hidden><kbd>T</kbd> Talk</button>
     <section id="local-chat" class="hud-panel" hidden>
@@ -107,7 +101,7 @@
       <form method="dialog">
         <div class="eyebrow">UNWALKED / MELBOURNE</div><h2>Explore at your own pace.</h2>
         <p>Walk, skateboard or drive through a real map of Melbourne. Discover historical places and stories as you approach them.</p>
-        <ul><li>WASD or arrow keys — walk</li><li>Q/E or drag the city — orbit camera</li><li>Shift — run</li><li>B or the bicycle button — ride or dismount an e-bike. Hold the centre of the dial to accelerate, slide left or right to steer and pull down to brake. Release to coast. Keyboard W to accelerate, A/D to steer, S or Space to brake.</li><li>G or transport button — summon a nearby car and enter automatically; press again to brake and switch to skateboard; press again to walk. Shift+G equips a skateboard directly from walking. If no safe road is available, use the skateboard. Skateboard: WASD to coast, Shift to push faster, Space to brake, J to jump. Search for Skate Park in Places to find both parks.</li><li>While driving: W/S accelerate, brake and reverse; A/D steer; Space or Shift brakes; R repairs when stationary. Traffic signals and collisions are simulated.</li><li>M — aerial map, click to relocate</li><li>C — switch close and wider walking camera</li><li>Places — find shops, restaurants, attractions and services. Select a world pointer or Track a place to follow its direction. L toggles pointers. Filter Events for current and upcoming listings (check source for times).</li><li>Activity — current model weather, measured pedestrian and hourly road-user counts, Google Maps traffic link and source timestamps.</li><li>T or tap Talk within 6 metres of a pedestrian. Ask again for another local tip.</li><li>F — interact with the nearest visible place.</li><li>On mobile — slide the left thumb to steer and hold GO, STOP or REV with the right thumb. On a skateboard use PUSH and JUMP</li></ul>
+        <ul><li>WASD or arrow keys — walk</li><li>Q/E or drag the city — orbit camera</li><li>Shift — run</li><li>B or the bicycle button — ride or dismount an e-bike. Hold the centre of the dial to accelerate, slide left or right to steer and pull down to brake. Release to coast. Keyboard W to accelerate, A/D to steer, S or Space to brake.</li><li>G or transport button — summon a nearby car and enter automatically; press again to brake and switch to skateboard; press again to walk. Shift+G equips a skateboard directly from walking. If no safe road is available, use the skateboard. Skateboard: WASD to coast, Shift to push faster, Space to brake, J to jump. Search for Skate Park in Places to find both parks.</li><li>While driving: W/S accelerate, brake and reverse; A/D steer; Space brakes. Hold Shift while steering at speed, then release Shift for a boost when charged. Shift alone brakes. R repairs when stationary. Traffic signals and collisions are simulated.</li><li>M — aerial map, click to relocate</li><li>C — switch close and wider walking camera</li><li>Places — find shops, restaurants, attractions and services. Select a world pointer or Track a place to follow its direction. L toggles pointers. Filter Events for current and upcoming listings (check source for times).</li><li>Activity — current model weather, measured pedestrian and hourly road-user counts, Google Maps traffic link and source timestamps.</li><li>T or tap Talk within 6 metres of a pedestrian. Ask again for another local tip.</li><li>F — interact with the nearest visible place.</li><li>On mobile — drag anywhere in the lower left to move. Swipe the view to look around on foot or on a board. Pull down to brake on a board or reverse in a car. Steer while holding Drift and release when charged.</li></ul>
         <p class="muted">This is a stylised 3D simulation. Traffic drives on the left and follows simulated intersection signals; pedestrian collisions are non-graphic. Street textures, markings, lamps and façades are illustrative, not surveyed. Shop data, sensor counts and Wikipedia come from public sources. CBD geometry uses the City of Melbourne 2023 building and road-surface inventories; signal locations use Transport Victoria data. Individual people, cars and trams are simulated; hours and trading status are not verified. Local solar time controls daylight. Open-Meteo provides model weather; stale readings are identified and do not control rain.</p>
         <button class="primary">Start exploring</button>
       </form>

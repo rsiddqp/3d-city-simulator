@@ -42,13 +42,13 @@ test('touch steering centres in dead zone, scales smoothly and clamps',()=>{
 test('push from rest, jump without double jumping and land',()=>{
  let state:SkateState={position:START,heading:0,speed:0}
  for(let i=0;i<80;i++)state=stepSkate(state,undefined,false,true,.025,()=>false)
- assert.equal(state.speed,11)
+ assert.equal(state.speed,15)
  let peak=0
  for(let i=0;i<40;i++){
   state=stepSkate(state,0,false,true,.025,()=>false,i===0||i===12)
   peak=Math.max(peak,state.height!)
  }
- assert(peak>.75&&peak<.9)
+ assert(peak>1&&peak<1.25)
  assert.equal(state.height,0)
 })
 test('both parks have a low rail that can be cleared, buildings still block jumps',()=>{
@@ -58,9 +58,10 @@ test('both parks have a low rail that can be cleared, buildings still block jump
   let roll:SkateState=start,jump:SkateState=start
   for(let i=0;i<40;i++){
    roll=stepSkate(roll,90,false,false,.025,()=>false)
+   assert.equal(obstacleHeight(roll.position),0)
    jump=stepSkate(jump,90,false,false,.025,()=>false,i===0)
   }
-  assert(distance(start.position,roll.position)<2)
+  assert(roll.speed>0&&distance(start.position,roll.position)>1.5)
   assert(distance(start.position,jump.position)>4)
   assert.equal(stepSkate(start,90,false,true,.025,()=>true,true).speed,0)
  }
