@@ -1,3 +1,4 @@
+import {kingsPassage} from './riverfront.ts'
 import type {MapGeoJSONFeature} from 'maplibre-gl'
 import {seams} from './bridge-seams.ts'
 
@@ -54,7 +55,11 @@ export function* transportLines(features:MapGeoJSONFeature[]){
  for(const f of features){
   const g=f.geometry,p=f.properties
   const lines=g.type==='LineString'?[g.coordinates]:g.type==='MultiLineString'?g.coordinates:[]
-  if(!lines.length||p?.brunnel==='tunnel')continue
+  if(!lines.length)continue
+  if(p?.brunnel==='tunnel'){
+   if(p.class==='trunk')for(const line of lines)if(kingsPassage(line))yield {f,line}
+   continue
+  }
   if(p?.brunnel!=='bridge'){
    for(const line of lines)yield {f,line}
    continue

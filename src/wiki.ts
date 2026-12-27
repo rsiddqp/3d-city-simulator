@@ -1,8 +1,14 @@
+import {quay} from './riverfront.ts'
 import { distance, type Location } from './geo.ts'
 export type Landmark = { id: string; title: string; location: Location; extract: string; url: string }
 type Entry = { retrieved: number; location: Location; places: Landmark[] }
 export type WikiResult = { places: Landmark[]; source: 'live' | 'cache' | 'starter'; retrieved?: number }
 const fallback: Landmark[] = [
+  {id:'starter-mcec',title:'Melbourne Exhibition Centre',location:quay(525,419),extract:'The exhibition halls stretch along the Yarra from the yellow entrance supports at Clarendon Street to South Wharf.',url:'https://www.mcec.com.au/'},
+  {id:'starter-convention',title:'Melbourne Convention Centre',location:quay(190,504),extract:'The glass foyer faces the South Wharf forecourt beside Duke’s Dock.',url:'https://www.mcec.com.au/'},
+  {id:'starter-polly',title:'Polly Woodside',location:quay(302,522),extract:'A three-masted sailing ship preserved at Duke’s Dock in South Wharf.',url:'https://en.wikipedia.org/wiki/Polly_Woodside'},
+  {id:'starter-crown',title:'Crown Melbourne',location:quay(780,277),extract:'Follow the riverside promenade past the dining terraces and the fire towers toward Queens Bridge.',url:'https://www.crownmelbourne.com.au/'},
+  {id:'starter-promenade',title:'Crown Promenade Melbourne',location:quay(857,398),extract:'The hotel is on Whiteman Street, on the opposite side of the Crown complex from the river.',url:'https://www.crownhotels.com.au/melbourne/crown-promenade'},
   {id:'starter-flagstaff',title:'Flagstaff Gardens',location:{lng:144.95461,lat:-37.81087},extract:'Historic public gardens with lawns, mature trees, flower beds, a bowling club and recreation facilities.',url:'https://en.wikipedia.org/wiki/Flagstaff_Gardens'},
   {id:'starter-scross',title:'Southern Cross Station',location:{lng:144.952471,lat:-37.818497},extract:'Major rail and coach terminal on Spencer Street, recognised for its undulating roof.',url:'https://en.wikipedia.org/wiki/Southern_Cross_railway_station'},
   {id:'starter-newquay',title:'NewQuay Marina',location:{lng:144.942842,lat:-37.815166},extract:'Marina and waterfront precinct on Victoria Harbour in Docklands.',url:'https://www.newquay.com.au/now-selling/newquay-marina/'},

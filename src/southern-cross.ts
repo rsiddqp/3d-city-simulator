@@ -12,7 +12,7 @@ export function wave(x:number,z:number){
 }
 
 // Indexed coloured triangles keep all repeated sections in one draw call.
-class Shell{
+export class Shell{
  points:number[]=[]
  colors:number[]=[]
  indices:number[]=[]

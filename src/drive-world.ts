@@ -1,3 +1,4 @@
+import {quay} from './riverfront'
 import {WallCoverage} from './wall-coverage'
 import {physicalWays,trackOffset} from './western-crossings'
 import {ridge} from './roof'
@@ -393,7 +394,9 @@ export class DriveWorld{
    // These two measured sections intersect elevated road decks in the
    // 2023 inventory. Preserve overhead clearance in the flat driving scene.
    const structure=f.properties?.structure_id
-   if(structure===811161)continue
+   const crown=structure===811161,hotel=structure===801384||structure===816936
+   const hall=structure===805197||structure===808421
+   if(structure===805197&&Number(f.properties.render_height)===30.8)continue // tapered entrance blade in DistrictLandmarks
    if(structure===805833&&Number(f.properties?.render_min_height)>=29.5)continue
    if(structure===810427&&Number(f.properties?.render_min_height)>=30)continue
    const measured=!!f.properties?.measured,h=Math.max(measured?.35:3,Math.min(350,Number(f.properties?.render_height)||8)),base=structure===812676&&h===11.7?0:structure===805833&&Number(f.properties?.render_min_height)<=2.5?0:Math.max(structure===817439?6:0,Math.min(h-.1,Number(f.properties?.render_min_height)||0)),landmark=String(f.properties?.landmark||'')
@@ -468,12 +471,36 @@ export class DriveWorld{
       roof.uv[i]-=centre.x/8;roof.uv[i+1]-=centre.z/8
      }
     }
+    if(crown&&base===10||structure===805197&&base===6.9)polygonSurface(batches.slate,rings,base-.01,white)
     for(const ring of rings){
      for(let i=0;i<ring.length;i++){
       const a=ring[i],c=ring[(i+1)%ring.length],len=a.distanceTo(c);if(len<.1)continue
       const v=(p:THREE.Vector2,y:number)=>new THREE.Vector3(p.x,y,p.y)
       const bands=walls.claim(a,c,base,top)
       for(const [bottomY,upperY] of bands){
+       if(crown||hall||hotel){
+        const bottom=bottomY===0?-.23:bottomY
+        const panel=(lo:number,hi:number,key:string,tint:number,scale=4)=>{
+         if(hi>lo)quad(batches[key],v(a,lo),v(c,lo),v(c,hi),v(a,hi),new THREE.Color(tint),Math.max(1,Math.round(len/scale)),Math.max(1,Math.round((hi-lo)/4)))
+        }
+        if(hotel||hall&&upperY>30){
+         const floors=Math.max(1,Math.round((upperY-bottom)/3.55)),step=(upperY-bottom)/floors
+         for(let j=0;j<floors;j++){
+          const y=bottom+j*step
+          panel(y,y+step*.84,'glass',structure===816936?0xffe7ba:0x9fd6f2,3)
+          panel(y+step*.84,y+step,'trim',structure===816936?0xe2c99e:0xb3c5cd)
+         }
+        }else if(crown){
+         const band=Math.max(bottom,upperY-.32)
+         panel(bottom,band,bottom<4.5||bottom>=10&&bottom<11.6?'glass':'sandstone',bottom<4.5?0xffe3bc:0xffefd6)
+         panel(band,upperY,'trim',bottom<6?0x775738:0xdfc092)
+        }else{
+         const band=Math.max(bottom,upperY-.45)
+         panel(bottom,band,bottom>=12?'zinc':'glass',structure===808421?0xb8ebea:0xe0efff,5)
+         panel(band,upperY,'trim',0x495860)
+        }
+        continue
+       }
        if(landmark==='federation'){
         const bottom=bottomY<1?-.16:bottomY
         const sill=bottom<0?Math.min(3.65,upperY):bottom
@@ -540,6 +567,15 @@ export class DriveWorld{
    }
   }
   yield* surfaces(data.parks,batches.grass,-.18);yield* surfaces(data.water,batches.water,-.13);yield* surfaces(data.transport.filter(f=>f.properties?.class==='pier'),batches.pier,.018)
+  // Bluestone borders sit below the shared path markings.
+  for(const [x,z,u,w,width] of [[572,397,932,163,13],[321,569,524,413,10]]){
+   const a=local(position,quay(x,z)),c=local(position,quay(u,w))
+   if(!polyNear([new THREE.Vector2(a.x,a.z),new THREE.Vector2(c.x,c.z)],radius))continue
+   const uv=batches.plaza.uv,start=uv.length
+   strip(batches.plaza,a,c,width,-.029,0,5)
+   for(let i=start;i<uv.length;i+=2){uv[i]-=a.x/5;uv[i+1]-=a.z/5}
+   for(const side of [-1,1])strip(batches.bluestone,a,c,.52,-.024,side*(width/2-.26),4)
+  }
   const walker=data.segments?.some(s=>s.walker)
   if(data.detail)for(const s of data.detail.nearSurfaces(position,radius)){
    yield

@@ -1,3 +1,4 @@
+import {accessibleParts} from './riverfront.ts'
 import {supportedBase} from './building-support.ts'
 import {stationEdge} from './western-crossings.ts'
 import type {MapGeoJSONFeature} from 'maplibre-gl'
@@ -64,8 +65,7 @@ export class CityDetail{
   this.bounds=raw.bounds
   const decode=(packed:number[][])=>packed.map(r=>{const ring:Ring=[];for(let i=0;i<r.length;i+=2)ring.push([raw.origin[0]+r[i]/1e6,raw.origin[1]+r[i+1]/1e6]);ring.push(ring[0]);return ring})
   const boxes:ReturnType<typeof bbox>[]=[]
-  for(const [id,base,height,roof,rings] of raw.buildings){
-   const poly=decode(rings)
+  for(const [id,base,height,roof,rings] of raw.buildings)for(const poly of accessibleParts(id,base,decode(rings))){
    if(id===812676&&(base===0||base===5&&height===8.3))poly[0]=stationEdge(poly[0])
    let landmark=''
    const b=bbox(poly),x=(b.minX+b.maxX)*.5,y=(b.minY+b.maxY)*.5
