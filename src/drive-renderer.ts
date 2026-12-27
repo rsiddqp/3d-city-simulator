@@ -1,3 +1,4 @@
+import {CityLight} from './city-light'
 import {slope,along} from './relief'
 import type {Bike} from './bike'
 import {Handlebars} from './handlebars'
@@ -25,6 +26,8 @@ export class DriveRenderer {
  private particles:Float32Array
  private rainPositions:Float32Array
  private dropCount=260
+ private effects?:CityLight
+ private highSun?:THREE.DirectionalLight
  private quality:0|1|2=0
  private skyDome:THREE.Mesh
  bike?:Bike
@@ -58,6 +61,7 @@ export class DriveRenderer {
   this.observer=new ResizeObserver(()=>{this.needsResize=true});this.observer.observe(container)
   const sun=scene.children.find(o=>o instanceof THREE.DirectionalLight) as THREE.DirectionalLight
   if(sun){
+   if(!compact&&this.renderer.extensions.has('EXT_color_buffer_float'))this.highSun=sun
    sun.castShadow=true
    const size=compact?512:1024,r=compact?49:86
    sun.shadow.mapSize.set(size,size)
@@ -66,7 +70,7 @@ export class DriveRenderer {
    sun.shadow.bias=-.00024;sun.shadow.normalBias=.18
    sun.shadow.intensity=.55
    this.renderer.shadowMap.enabled=true
-   this.renderer.shadowMap.type=compact?THREE.BasicShadowMap:THREE.PCFShadowMap
+   this.renderer.shadowMap.type=compact?THREE.BasicShadowMap:THREE.PCFSoftShadowMap
   }
   this.renderer.outputColorSpace=THREE.SRGBColorSpace
   this.renderer.toneMapping=THREE.ACESFilmicToneMapping;this.renderer.toneMappingExposure=1.12
@@ -150,6 +154,12 @@ void main(){
  refresh(data:WorldData,p:Location){if(this.active)this.world.receive(data,p)}
  cycleQuality(){
   this.quality=((this.quality+1)%3) as 0|1|2
+  if(this.quality===2&&this.highSun)this.effects=new CityLight()
+  else if(this.effects){
+   this.world.river.weight.value=0;this.world.river.reflection.value=null
+   this.effects.dispose();this.effects=undefined
+  }
+  this.container.dataset.hdr=String(!!this.effects)
   const device=window.devicePixelRatio||1
   this.ratio=this.quality===1?Math.min(.72,device):this.quality===2?Math.min(1.5,device):this.autoQuality.scale
   this.resize(true)
@@ -195,15 +205,16 @@ void main(){
    this.camera.up.set(0,1,0)
    this.chase(p,heading,wide,speed,driving,dt,blocked)
   }
-  this.renderer.info.autoReset=!bike
-  if(bike)this.renderer.info.reset()
+  this.renderer.info.autoReset=!bike&&!this.effects
+  if(bike||this.effects)this.renderer.info.reset()
   // A shared local tangent keeps road paint, tyres and instanced actors
   // registered even when the source polygons have very different densities.
   const g=this.incline=slope(this.world.grid,p)
   this.scene.matrixAutoUpdate=false
   this.scene.matrix.makeShear(g.x,0,0,0,0,g.z)
   this.scene.matrixWorldNeedsUpdate=true
-  this.renderer.render(this.scene,this.camera)
+  if(this.effects&&this.highSun)this.effects.draw(this.renderer,this.scene,this.camera,this.world,this.highSun,this.environment)
+  else this.renderer.render(this.scene,this.camera)
   this.scene.matrixAutoUpdate=true
   this.scene.updateMatrix()
   if(bike){
@@ -235,5 +246,5 @@ void main(){
   if(this.point.z>1||this.point.z< -1)return undefined
   return {x:(this.point.x+1)*this.lastWidth/2,y:(1-this.point.y)*this.lastHeight/2}
  }
- dispose(){this.cockpit?.dispose();this.observer.disconnect();this.stop();this.renderer.dispose();this.renderer.domElement.remove();this.scene.remove(this.world.group,this.skyDome,this.drops);this.drops.geometry.dispose();(this.drops.material as THREE.Material).dispose();this.skyDome.geometry.dispose();(this.skyDome.material as THREE.Material).dispose()}
+ dispose(){this.effects?.dispose();this.cockpit?.dispose();this.observer.disconnect();this.stop();this.renderer.dispose();this.renderer.domElement.remove();this.scene.remove(this.world.group,this.skyDome,this.drops);this.drops.geometry.dispose();(this.drops.material as THREE.Material).dispose();this.skyDome.geometry.dispose();(this.skyDome.material as THREE.Material).dispose()}
 }

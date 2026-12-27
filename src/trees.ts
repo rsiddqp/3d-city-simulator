@@ -1,3 +1,4 @@
+import {foliage} from './materials.ts'
 import {Flocks} from './flocks.ts'
 import * as THREE from 'three'
 import { distance, type Location } from './geo.ts'
@@ -64,9 +65,9 @@ export class StreetTrees {
     this.birds.count=0;this.birds.frustumCulled=false;this.group.add(this.birds,this.flocks.mesh)
     this.trunk=new THREE.InstancedMesh(new THREE.CylinderGeometry(0.15,0.24,1,7),new THREE.MeshStandardMaterial({color:0xffffff,roughness:1}),this.max)
     const canopy=()=>{const g=new THREE.IcosahedronGeometry(1,1),v=g.getAttribute("position");for(let i=0;i<v.count;i++){const x=v.getX(i),y=v.getY(i),z=v.getZ(i),r=1+.12*Math.sin(x*13+y*6)*Math.sin(z*12-y*11)+.07*Math.cos(x*25+z*17);v.setXYZ(i,x*r,y*r,z*r)}const n=g.getAttribute("normal");for(let i=0;i<n.count;i++){const x=v.getX(i),y=v.getY(i),z=v.getZ(i),len=Math.hypot(x,y,z)||1;n.setXYZ(i,x/len,y/len,z/len)}return g}
-    this.crown=new THREE.InstancedMesh(canopy(),new THREE.MeshStandardMaterial({color:0xffffff,roughness:1,flatShading:false}),this.max)
-    this.lowerCanopy=new THREE.InstancedMesh(canopy(),new THREE.MeshStandardMaterial({color:0xffffff,roughness:1,flatShading:false}),this.max)
-    for(const m of [this.trunk,this.crown,this.lowerCanopy]){m.count=0;m.frustumCulled=false;this.group.add(m)}
+    this.crown=new THREE.InstancedMesh(canopy(),foliage(),this.max)
+    this.lowerCanopy=new THREE.InstancedMesh(canopy(),foliage(),this.max)
+    for(const m of [this.trunk,this.crown,this.lowerCanopy]){m.castShadow=m!==this.lowerCanopy;m.count=0;m.frustumCulled=false;this.group.add(m)}
   }
   async load(){
     try {

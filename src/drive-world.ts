@@ -1,3 +1,4 @@
+import {RiverLight,streetMaterials} from './materials'
 import {quay} from './riverfront'
 import {WallCoverage} from './wall-coverage'
 import {physicalWays,trackOffset} from './western-crossings'
@@ -279,6 +280,17 @@ function segmentNear(a:THREE.Vector3,c:THREE.Vector3,r:number){
 /** Batched, georeferenced world for an actual perspective game camera.
  * All geometry is created in metres around a stable geographic origin. */
 export class DriveWorld{
+ readonly river:RiverLight
+ waterMesh?:THREE.Mesh
+ private shoreline:THREE.Vector2[][]=[]
+ nearWater(){
+  const {x,z}=this.terrain.position
+  return this.shoreline.some(r=>r.some((p,i)=>{
+   const q=r[(i+1)%r.length],dx=q.x-p.x,dz=q.y-p.y
+   const t=Math.max(0,Math.min(1,-((p.x+x)*dx+(p.y+z)*dz)/(dx*dx+dz*dz||1)))
+   return (p.x+x+t*dx)**2+(p.y+z+t*dz)**2<140**2
+  }))
+ }
  grid?:number[]
  readonly group=new THREE.Group()
  guards=new Guardrails()
@@ -290,7 +302,7 @@ export class DriveWorld{
  private requested?:Location
  private landmarks=new DistrictLandmarks()
  private materials:Record<string,THREE.Material>
- private ground:THREE.Mesh
+ readonly ground:THREE.Mesh
  constructor(private compact=false){
   const flat=(color:number,map?:THREE.Texture)=>new THREE.MeshStandardMaterial({color,roughness:.93,vertexColors:true,side:THREE.DoubleSide,...(map?{map}:{})})
   const signs=texture(512,squareSigns)
@@ -318,6 +330,8 @@ export class DriveWorld{
    for(let i=0;i<64;i++){ctx.fillStyle=i%2?'#526978':'#80959f';ctx.fillRect(i*4,136-noise(i)*22,4,85)}
   })
   sky.mapping=THREE.EquirectangularReflectionMapping
+  streetMaterials(this.materials)
+  this.river=new RiverLight(this.materials.water as THREE.MeshStandardMaterial,sky)
   for(const key of ['modern','glass']){
    const m=this.materials[key] as THREE.MeshStandardMaterial
    m.envMap=sky;m.envMapIntensity=.55;m.roughness=.25;m.metalness=.42
@@ -336,7 +350,8 @@ export class DriveWorld{
    })
   }
   const tex=stipple('#b2b0a6',28);tex.repeat.set(380,380)
-  this.ground=new THREE.Mesh(new THREE.PlaneGeometry(1800,1800),new THREE.MeshStandardMaterial({map:tex,roughness:1,color:0xffffff}))
+  // Split the 1.8 km plane so depth interpolation stays below thin paving layers.
+  this.ground=new THREE.Mesh(new THREE.PlaneGeometry(1800,1800,36,36),new THREE.MeshStandardMaterial({map:tex,roughness:1,color:0xffffff}))
   this.ground.rotation.x=-Math.PI/2;this.ground.position.y=-.21;this.ground.frustumCulled=false
   this.group.add(this.ground,this.terrain,this.landmarks.group)
  }
@@ -348,7 +363,9 @@ export class DriveWorld{
   }
   const entry=this.materials.stationEntrance as THREE.MeshStandardMaterial
   entry.emissiveMap=entry.map;entry.emissive.set(0xffda93);entry.emissiveIntensity=.52*night
-  this.landmarks.setNight(night);
+  this.landmarks.setNight(night)
+  this.river.daylight.value=1-night
+  ;(this.materials.water as THREE.MeshStandardMaterial).envMapIntensity=.45-night*.41
   for(const key of ['road','sidewalk','bluestone','path','cycle','shared']){
    const m=this.materials[key] as THREE.MeshStandardMaterial
    m.color.set(0xffffff).lerp(new THREE.Color(0x85929a),rain*.65)
@@ -557,13 +574,19 @@ export class DriveWorld{
     uv[i]=x*.94-z*.342;uv[i+1]=x*.342+z*.94
    }
   }
+  const shoreline:THREE.Vector2[][]=[]
   const surfaces=function*(list:MapGeoJSONFeature[],b:Batch,y:number):Generator<void,void,void>{
    const unique=new Set<string>()
    for(const f of list)for(const p of polygons(f)){
     yield
     const rings=p.filter((ring,i)=>!i||b!==batches.water||!lookoutCutout(ring)).map(r=>converted(r,position)).filter(r=>r.length>=3);if(!rings.length||!polyNear(rings[0],radius))continue
     const k=p[0].map(c=>c.join(',')).sort().join('|');if(unique.has(k))continue;unique.add(k)
+    if(b===batches.water)shoreline.push(rings[0])
+    const start=b.uv.length
     polygonSurface(b,rings,y,white)
+    if(b===batches.water)for(let i=start;i<b.uv.length;i+=2){
+     b.uv[i]-=centre.x/9;b.uv[i+1]-=centre.z/9
+    }
    }
   }
   yield* surfaces(data.parks,batches.grass,-.18);yield* surfaces(data.water,batches.water,-.13);yield* surfaces(data.transport.filter(f=>f.properties?.class==='pier'),batches.pier,.018)
@@ -592,7 +615,9 @@ export class DriveWorld{
    const y=[-.092,-.035,-.020,-.040,-.026,-.043,-.088][s.kind]
     const paved=s.kind===1||s.kind===3
     const tint=paved?new THREE.Color(s.maxX<144.951?0xc3d2d7:s.maxY< -37.8196?0xefd2af:0xe1dfd7):white
-    polygonSurface(batches[key],rings,y,tint,s.kind===1?2.5:4)
+    const repeat=s.kind===1?2.5:4,uv=batches[key].uv,start=uv.length
+    polygonSurface(batches[key],rings,y,tint,repeat)
+    for(let i=start;i<uv.length;i+=2){uv[i]-=centre.x/repeat;uv[i+1]-=centre.z/repeat}
   }
   // Keep Graham Street at street level beneath the elevated carriageway.
   const plazas=new THREE.Group()
@@ -686,6 +711,7 @@ export class DriveWorld{
     mesh.receiveShadow=key!=='water'&&key!=='wire';next.add(mesh)}}
    if(next.children.length===1&&!plazas.children.length)return
   this.group.remove(this.terrain);this.terrain.traverse(o=>{if(o instanceof THREE.Mesh)o.geometry.dispose()});this.terrain=next;this.group.add(next)
+  this.shoreline=shoreline;this.waterMesh=next.children.find(o=>o instanceof THREE.Mesh&&o.material===this.materials.water) as THREE.Mesh|undefined
   this.guards=guards
   this.activeDecks=roads.filter(r=>r.bridge)
   this.builtSpans=new Map(this.activeDecks.map(r=>[r.key,r]))
@@ -694,6 +720,7 @@ export class DriveWorld{
  }
  update(position:Location){
   this.landmarks.update(position)
+  this.river.update(performance.now()*.001)
   const water=(this.materials.water as THREE.MeshStandardMaterial).map;if(water){const t=performance.now()*.000006;water.offset.set(t%1,(t*.67)%1)}
   if(this.anchor){const v=local(position,this.anchor);this.terrain.position.set(v.x,0,v.z);this.ground.position.set(v.x,-.21,v.z)}
  }
