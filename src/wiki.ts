@@ -57,3 +57,9 @@ export async function getWiki(p: Location, force=false, signal?:AbortSignal): Pr
     return starterPlaces(p)
   }
 }
+
+// Geotagged articles include past incidents. Keep those in Nearby stories
+// even when a cached result predates this distinction.
+export function isStoryOnly(article:Landmark){
+ return /\b(bombings?|massacres?|shootings?|murders?|assassinations?|sieges?|riots?|attacks?|disasters?|explosions?|collisions?|crashes|crash|derailments?)\b/i.test(article.title)
+}

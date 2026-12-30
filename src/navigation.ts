@@ -143,3 +143,13 @@ export function closestOnPath(p:Location,coords:number[][]): {point:Location;met
   }
   return best
 }
+
+// The location panel accepts only map data, never a nearby article title.
+export function locationLabel(p:Location,street?:string){
+ const gardens=p.lng>144.9534&&p.lng<144.95576&&p.lat>-37.81225&&p.lat< -37.8086
+ const name=street?.trim()
+ return {
+  title:gardens?'Flagstaff Gardens':name||'Melbourne',
+  context:gardens&&name?'Nearest street: '+name:'Melbourne, Australia'
+ }
+}

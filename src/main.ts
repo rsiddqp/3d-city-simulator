@@ -1,3 +1,4 @@
+import {locationLabel} from './navigation'
 import {physicalWays} from './western-crossings'
 import {slope,along} from './relief'
 import {lookoutCutout} from './evan-walker'
@@ -11,7 +12,7 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import './style.css'
 import { AvatarLayer } from './avatar'
 import { START, START_HEADING, BOUNDS, cardinal, direction, distance, formatDistance, inBounds, inPolygon, move, type Location } from './geo'
-import { getWiki, nearest, starterPlaces, type WikiResult, type Landmark } from './wiki'
+import { getWiki, nearest, starterPlaces, isStoryOnly, type Landmark } from './wiki'
 import { installStreetStyle, setStreetDetail } from './street-style'
 import { NavigationMap, bearing } from './navigation'
 import { categories,mergePlaces,nearbyPlaces,osmPlaces,loadBusinessSnapshot,type Place,type Category } from './places'
@@ -33,6 +34,7 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 let map: maplibregl.Map
 let avatar: AvatarLayer
 const demos:Record<string,[number,number,number]>={
+ mackenzie:[144.96727645,-37.80712,0],
  flinders:[144.96769,-37.81726,217],federation:[144.96825,-37.818084,70],
  swanston:[144.96427,-37.81021,32],trams:[144.96421,-37.81070,354],
  station:[144.954246,-37.818922,292],
@@ -127,7 +129,7 @@ let events:EventSnapshot|undefined,eventListings:Place[]=[],lastEventFetch=0
 let pinCandidates:ReturnType<typeof discoveryCandidates>=[],lastCandidateUpdate=0
 function refreshPlaces(){
   const base=mergePlaces(mappedPlaces,businessPlaces.filter(p=>distance(p.location,position)<1100))
-  const namedWiki:Place[]=wiki.places.map(p=>({...p,id:'wiki:'+p.id,category:'culture',kind:'Landmark',source:'Wikipedia'}))
+  const namedWiki:Place[]=wiki.places.filter(p=>!isStoryOnly(p)).map(p=>({...p,id:'wiki:'+p.id,category:'culture',kind:'Landmark',source:'Wikipedia'}))
   allPlaces=[...mergePlaces(parks,mergePlaces(base,namedWiki)),...eventListings]
   if(target&&!allPlaces.some(p=>p.id===target?.id)){
     const landmark=allPlaces.find(p=>p.title===target?.title&&distance(p.location,target.location)<75)
@@ -526,7 +528,7 @@ let markerSignature=''
 function updateWikiMarkers() {
   if (!ready||avatar?.nativeDriving) return
   const source=map.getSource('wiki-places') as maplibregl.GeoJSONSource|undefined
-  const visible = nearest(wiki.places,position,240).slice(0,5)
+  const visible = nearest(wiki.places,position,240).filter(p=>!isStoryOnly(p)).slice(0,5)
   if(target && !visible.some(p=>p.id===target?.id)) visible.push({...target,meters:distance(position,target.location)})
   const signature=visible.map(p=>p.id).join('|')+'|'+(target?.id||'');if(signature===markerSignature)return;markerSignature=signature
   source?.setData({type:'FeatureCollection',features:visible.map(p=>({type:'Feature',properties:{title:p.title,tracked:p.id===target?.id},geometry:{type:'Point',coordinates:[p.location.lng,p.location.lat]}}))})
@@ -534,14 +536,13 @@ function updateWikiMarkers() {
 let lastListSignature=''
 function renderWiki(force=false) {
   const places=nearest(wiki.places,position)
-  const location=places[0]
+  const location=places.find(p=>!isStoryOnly(p))
   if(location && location.meters<=55 && !seen.has(location.title)) {
     seen.add(location.title)
     try { localStorage.setItem('unwalked-seen',JSON.stringify([...seen])) } catch {}
     notice('Discovered: '+location.title)
   }
   $('discovered').textContent=String(seen.size)
-  $('location-name').textContent=position.lng>144.9534&&position.lng<144.95576&&position.lat>-37.81225&&position.lat<-37.8086?'Flagstaff Gardens':location&&location.meters<125?location.title:'Melbourne CBD'
   const displayed=places.slice(0,4)
   const signature=displayed.map(p=>p.id+':'+Math.round(p.meters/5)).join('|')+'|'+(target?.id||'')
   if(signature===lastListSignature&&!force)return
@@ -554,13 +555,13 @@ function renderWiki(force=false) {
   for(const place of displayed) {
     const card=document.createElement('article');card.className='wiki-card'
     const row=document.createElement('div');row.className='wiki-card-head'
-    const heading=document.createElement('h3');heading.textContent=place.title
+    const heading=document.createElement('h3');heading.textContent=isStoryOnly(place)?'History · '+place.title:place.title
     const dist=document.createElement('span');dist.className='wiki-dist';dist.textContent=formatDistance(place.meters)
     row.append(heading,dist)
     const p=document.createElement('p');p.textContent=place.extract
     const a=document.createElement('a');a.href=place.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent='Read on Wikipedia ↗'
     const actions=document.createElement('div');actions.className='wiki-actions'
-    const track=document.createElement('button');track.className='track-btn';track.textContent=target?.id===place.id?'Tracked ✓':'Track ↗';track.setAttribute('aria-label','Track '+place.title);track.addEventListener('click',()=>trackPlace(place))
+    const track=document.createElement('button');track.hidden=isStoryOnly(place);track.className='track-btn';track.textContent=target?.id===place.id?'Tracked ✓':'Track ↗';track.setAttribute('aria-label','Track '+place.title);track.addEventListener('click',()=>trackPlace(place))
     actions.append(a,track);card.append(row,p,actions);list.append(card)
   }
 }
@@ -596,8 +597,9 @@ function updateHud() {
   const clock=performance.now();if(clock-lastLiveHud>1600){lastLiveHud=clock;if(!guideCollapsed&&activeTab==='activity')renderActivity();else updateLiveStatus()}
   $('city-speed').textContent=bike?'E-bike · '+Math.round(bike.speed*3.6)+' km/h':driving?'Driving':skating?'Skateboard · '+Math.round((skate?.speed||0)*3.6)+' km/h':pressed.has('shift')?'Running':'On foot';updateVehicleHud()
   if(clock-lastMiniHud>850||!lastMiniHud){lastMiniHud=clock
-  const street=navigation?.street(position)
-  $('street-context').textContent=street?'Nearest street: '+street:'Walk toward a named street'
+  const label=locationLabel(position,navigation?.street(position))
+  $('location-name').textContent=label.title
+  $('street-context').textContent=label.context
   if(navigation&&!avatar?.nativeDriving&&performance.now()-lastStreetLabels>800){
     lastStreetLabels=performance.now()
     const source=map.getSource('city-street-labels') as maplibregl.GeoJSONSource|undefined
@@ -605,7 +607,7 @@ function updateHud() {
   }
   const last=trail[trail.length-1]
   if(!last||distance(last,position)>=5){trail.push({...position});if(trail.length>120)trail.shift()}
-  navigation?.draw(position,cameraHeading,[...wiki.places,...nearbyPlaces(allPlaces,position,'all','',150).slice(0,32)],target,trail,driving||skating?undefined:car?.position)
+  navigation?.draw(position,cameraHeading,[...wiki.places.filter(p=>!isStoryOnly(p)),...nearbyPlaces(allPlaces,position,'all','',150).slice(0,32)],target,trail,driving||skating?undefined:car?.position)
   }
   const guide=$('navigation-guide');guide.hidden=!target
   if(target){

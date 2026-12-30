@@ -1,6 +1,6 @@
 import {distance,type Location} from './geo.ts'
 import {eventPlaces,melbourneDay,type EventSnapshot} from './events.ts'
-import {nearest,type WikiResult} from './wiki.ts'
+import {nearest,isStoryOnly,type WikiResult} from './wiki.ts'
 
 export function localTip(p:Location,events:EventSnapshot|undefined,wiki:WikiResult|undefined,turn:number,now=new Date()){
  const tips:{line:string;source:string;url:string}[]=[]
@@ -15,6 +15,7 @@ export function localTip(p:Location,events:EventSnapshot|undefined,wiki:WikiResu
   }
  }
  for(const w of nearest(wiki?.places||[],p,350).slice(0,4)){
+  if(isStoryOnly(w))continue
   const fact=w.extract.trim().split(/(?<=[.!?])\s/)[0]
   if(!fact||fact.length>230||fact.startsWith('Read the Wikipedia'))continue
   tips.push({line:`${w.title} is about ${Math.round(w.meters)} m from here. ${fact}`,source:wiki?.source==='starter'?'Local guide':wiki?.source==='cache'?'Wikipedia · Saved':'Wikipedia',url:w.url})
