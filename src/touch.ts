@@ -10,6 +10,16 @@ export function stickInput(x:number,y:number){
  return {forward:-y*gain,right:x*gain}
 }
 
+// Forward pressure sets pace. Side pressure turns the view and player
+// together, including from rest, so the right thumb stays free.
+export function thumbTravel(input:ReturnType<typeof stickInput>,skate:boolean){
+ const turn=steeringAxis(input.right)
+ const push=Math.max(0,input.forward)
+ const brake=skate&&input.forward<-.24
+ const forward=brake?0:input.forward<-.15?input.forward:Math.max(push,Math.abs(turn)*.52)
+ return {turn:turn*(skate?124:135),forward,brake,fast:push>.83}
+}
+
 export function bindStick(zone:HTMLElement){
  const ring=zone.querySelector<HTMLElement>('.stick-ring')!
  const knob=zone.querySelector<HTMLElement>('.stick-knob')!

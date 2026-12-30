@@ -8,11 +8,14 @@ test('budgeted tasks yield, alternate, and cancel without running abandoned work
  queue.run(3,()=>tick);assert.deepEqual(log,['a0','b0','a1'])
  assert(queue.has('a'));queue.cancel('a');queue.run(10,()=>tick);assert.deepEqual(log,['a0','b0','a1','b1','b2','b3','b4']);assert(!queue.has('a'));assert(!queue.has('b'))
 })
-test('auto graphics lowers only after sustained lag and never repeatedly scales back up',()=>{
- const controller=new FrameQuality(1,.65)
- for(let i=0;i<500;i++)assert.equal(controller.update(i%180===0?65:16),false)
- let changed=0;for(let i=0;i<200;i++)if(controller.update(42))changed++
- assert.equal(changed,1);assert.equal(controller.scale,.88)
- for(let i=0;i<1000;i++)assert.equal(controller.update(16),false)
- assert.equal(controller.scale,.88)
+for(const target of [30,60] as const)test('auto graphics uses sustained frame rates and recovery hysteresis at '+target+' fps',()=>{
+ const q=new FrameQuality(target)
+ const run=(seconds:number,fps:number)=>{for(let i=0;i<seconds*fps;i++)q.update(1000/fps)}
+ run(4,target);q.update(110);run(2,target)
+ assert.equal(q.preset,'Medium')
+ run(4,target/2)
+ assert.equal(q.preset,'Low')
+ run(12,target);assert.equal(q.preset,'Low')
+ run(30,target);assert.equal(q.preset,'High')
+ run(3,target/2);assert.equal(q.preset,'Medium')
 })

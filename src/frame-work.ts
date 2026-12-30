@@ -18,20 +18,38 @@ export class FrameWork{
  }
 }
 export const frameWork=new FrameWork()
-/** Auto never bounces between render resolutions. Degrade only after sustained
- * slow frames, and lock for the session once stable. Manual quality is explicit. */
+export type Preset='Low'|'Medium'|'High'
+export function renderScale(preset:Preset,mobile:boolean){
+ return mobile?({Low:.62,Medium:.81,High:1})[preset]:({Low:.72,Medium:1,High:1.18})[preset]
+}
+// Measure delivered frames in one-second windows. Two slow windows lower
+// quality. Promotion needs a much longer stable run to avoid oscillation.
 export class FrameQuality{
+ preset:Preset='Medium'
+ private elapsed=0
+ private frames=0
  private slow=0
- private cooldown=0
- scale:number
- private minimum:number
- constructor(scale:number,minimum=.65){this.scale=scale;this.minimum=minimum}
+ private stable=0
+ private retry=0
+ fps=0
+ readonly target:30|60
+ constructor(target:30|60){this.target=target}
  update(ms:number){
-  if(!Number.isFinite(ms)||ms<0||ms>250)return false
-  this.cooldown=Math.max(0,this.cooldown-ms)
-  this.slow=ms>37?Math.min(4000,this.slow+ms):Math.max(0,this.slow-ms*2)
-  if(this.slow<2300||this.cooldown||this.scale<=this.minimum+.01)return false
-  this.scale=Math.max(this.minimum,Math.round((this.scale-.12)*100)/100);this.slow=0;this.cooldown=12000
+  if(!Number.isFinite(ms)||ms<1||ms>500)return false
+  this.elapsed+=ms;this.frames++
+  if(this.elapsed<1000)return false
+  this.fps=this.frames*1000/this.elapsed
+  this.elapsed=this.frames=0
+  this.slow=this.fps<this.target*.9?this.slow+1:0
+  this.stable=this.fps>=this.target*.975?this.stable+1:0
+  if(this.retry>0)this.retry--
+  if(this.slow>=2&&this.preset!=='Low'){
+   this.preset=this.preset==='High'?'Medium':'Low'
+   this.retry=25
+  }else if(this.stable>=10&&!this.retry&&this.preset!=='High'){
+   this.preset=this.preset==='Low'?'Medium':'High'
+  }else return false
+  this.stable=this.slow=0
   return true
  }
 }

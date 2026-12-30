@@ -5,7 +5,7 @@ import {stepLift} from './precinct-steps'
 import {mountBike,ride,bindDial,type Bike} from './bike'
 import {localTip} from './conversation'
 import {ground,sampleSurface,overhead} from './elevation'
-import {bindStick,steeringAxis} from './touch'
+import {bindStick,steeringAxis,thumbTravel} from './touch'
 import maplibregl, { type MapGeoJSONFeature } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import './style.css'
@@ -18,7 +18,7 @@ import { categories,mergePlaces,nearbyPlaces,osmPlaces,loadBusinessSnapshot,type
 import { getFootfall,nearestReading,crowdDensity,type Footfall } from './footfall'
 import { loadRoadProfile,nearestRoadReading,carDensity } from './road-profile'
 import { streetSegments,type StreetSegment } from './traffic'
-import { MAX_FORWARD,driveStep,canDriveAt,laneIndex,onDeck,isRoad,parkNear,stepDrive,exitPosition,type VehicleState } from './driving'
+import { MAX_FORWARD,driveStep,clearChassis,kerbResponse,laneIndex,onDeck,isRoad,parkNear,stepDrive,exitPosition,type VehicleState } from './driving'
 import type {WorldData} from './drive-world'
 import {loadCityDetail,type CityDetail} from './city-detail'
 import {eventDates,eventPlaces,loadEvents,EVENTS_SOURCE,type EventSnapshot} from './events'
@@ -36,7 +36,7 @@ const demos:Record<string,[number,number,number]>={
  swanston:[144.96427,-37.81021,32],trams:[144.96421,-37.81070,354],
  station:[144.954246,-37.818922,292],
  batman:[144.953030,-37.819463,249.8],southerncross:[144.952782,-37.817217,250.2],
- spencer:[144.948702,-37.813835,249.7],latrobe:[144.95417,-37.81227,70],library:[144.96417,-37.81010,66],
+ edge:[144.93436,-37.815,270],spencer:[144.948702,-37.813835,249.7],latrobe:[144.95417,-37.81227,70],library:[144.96417,-37.81010,66],
  stadium:[144.94572,-37.81712,56],arts:[144.96769,-37.81887,168],
  walker:[144.9651669,-37.819236,184.4],walkerSouth:[144.965075,-37.820181,4.4],
  southbank:[144.96446,-37.820366,254],crown:[144.95905,-37.822269,224],
@@ -242,7 +242,7 @@ let roadCells=laneIndex([])
 function canTraverse(p:Location,h:number){
  const floor=streetFloor(p,h,true)
  if(!floor||!floor.deck&&insideArea(p,waterAreas))return false
- return canDriveAt(p,h,roadCells.nearby(p),q=>driveBlocked(q)||avatar.hitsRail(q,floor.height)||floor.height>.35&&!sampleSurface(decks,q,floor.height,true,h,false,.6,.35))
+ return clearChassis(p,h,q=>driveBlocked(q)||avatar.hitsRail(q,floor.height)||floor.height>.35&&!sampleSurface(decks,q,floor.height,true,h,false,.6,.35))
 }
 function footBlocked(p:Location){
  const floor=streetFloor(p,playerHeading,false)
@@ -747,10 +747,11 @@ function frame(now: number) {
   if(ready && !overview && !$<HTMLDialogElement>('help').open) {
     const turn=(pressed.has('e')?1:0)-(pressed.has('q')?1:0)
     const thumb=stick.read()
-    const back=skating&&thumb.forward<-.2
-    const f=((pressed.has('w')?1:0)-(pressed.has('s')?1:0))||(back?0:thumb.forward)
-    const r=((pressed.has('d')?1:0)-(pressed.has('a')?1:0))||(driving?steeringAxis(thumb.right):thumb.right)
-    const running=pressed.has('shift')
+    const travel=thumbTravel(thumb,skating)
+    const back=travel.brake
+    const f=((pressed.has('w')?1:0)-(pressed.has('s')?1:0))||(driving?thumb.forward:travel.forward)
+    const r=((pressed.has('d')?1:0)-(pressed.has('a')?1:0))||(driving?steeringAxis(thumb.right):0)
+    const running=pressed.has('shift')||(!driving&&travel.fast)
     let moved=false
     if(bike){
       const roughness=surface.deck?0:cityDetail?.bikeRoughness(position)??0
@@ -777,7 +778,9 @@ function frame(now: number) {
         const step=driveStep(remaining,next.speed);remaining-=step
         const previous=next.position,velocity=next.speed
         next=stepDrive(next,{throttle:f,steering:r,brake:braking,drift},step,canTraverse)
-        if(!isRoad(next.position,roadCells.nearby(next.position)))next.speed*=Math.exp(-step*.32)
+        const paved=!!surface.deck||!!cityDetail?.road(next.position)||
+          (!cityDetail?.sidewalk(next.position)&&isRoad(next.position,roadCells.nearby(next.position)))
+        kerbResponse(next,paved,step)
         const hit=Math.abs(velocity)>.2?avatar.trafficImpact(previous,next.position,next.heading,velocity):undefined
         if(hit&&Math.abs(velocity)>.2){
           next.damage=Math.min(1,(next.damage||0)+hit.strength*(hit.kind==='pedestrian'?.025:.13))
@@ -804,7 +807,8 @@ function frame(now: number) {
       if(now-lastVehicleHud>100){lastVehicleHud=now;updateVehicleHud()}
       if(pendingSkate&&Math.abs(car.speed)<.4){car.speed=0;switchFromCar()}
     }else{
-    if(turn)cameraHeading=(cameraHeading+turn*100*dt+360)%360
+    const yaw=turn*100+travel.turn
+    if(yaw)cameraHeading=(cameraHeading+yaw*dt+360)%360
     if(skating&&skate){
       const prior=position,desired=f||r?direction(f,r,cameraHeading):undefined
       let remaining=dt
@@ -828,7 +832,7 @@ function frame(now: number) {
     }
     applyFloor()
     avatar.update(position,playerHeading,moved,running,dt,cameraHeading);avatar.setVehicle(car,false,dt,false)
-    if(turn||moved)follow()
+    if(yaw||moved)follow()
     if(avatar.nativeDriving)avatar.drawDriving(cameraHeading,skate?.speed??0,wideView,dt,blockAt,rawDt,false)
     }
     if(now-lastSignUpdate>65){lastSignUpdate=now;updateWorldSigns(now)}

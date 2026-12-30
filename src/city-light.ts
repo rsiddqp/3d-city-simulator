@@ -3,7 +3,7 @@ import {Reflector} from 'three/addons/objects/Reflector.js'
 import type {DriveWorld} from './drive-world'
 import type {CityEnvironment} from './live-city'
 
-// High quality only. Reuse the sun's shadow map for a short scattering
+// Medium shares the colour pass and skips depth-based lighting. Reuse the sun's shadow map for a short scattering
 // integral and the HDR mip chain for glow, without another lighting pass.
 const fragmentShader=`
 #include <common>
@@ -12,6 +12,7 @@ uniform sampler2D imageHDR,sceneDepth,sunDepth;
 uniform mat4 inverseProjection,eyeToWorld,lightSpace;
 uniform vec3 towardsSun;
 uniform float scatter;
+uniform bool detailed;
 uniform vec2 pixel;
 varying vec2 st;
 vec3 viewAt(vec2 p){
@@ -19,9 +20,19 @@ vec3 viewAt(vec2 p){
  return v.xyz/v.w;
 }
 void main(){
+ // Sample across high contrast edges only. Reuse the neighbours for
+ // the small halo on Medium, without another pair of blur buffers.
+ vec3 col=texture2D(imageHDR,st).rgb;
+ vec3 x=texture2D(imageHDR,st+vec2(pixel.x,0.)).rgb+texture2D(imageHDR,st-vec2(pixel.x,0.)).rgb;
+ vec3 y=texture2D(imageHDR,st+vec2(0.,pixel.y)).rgb+texture2D(imageHDR,st-vec2(0.,pixel.y)).rgb;
+ vec3 luma=vec3(.2126,.7152,.0722);
+ float dx=abs(dot(x-2.*col,luma)),dy=abs(dot(y-2.*col,luma));
+ float edge=smoothstep(.045,.26,max(dx,dy)/(dot(col,luma)+.4));
+ vec3 halo=(x+y)*.25;
+ col=mix(col,(dx>dy?y:x)*.5,edge*.28);
+ if(detailed){
  vec3 eye=viewAt(st);
  vec3 n=normalize(cross(dFdx(eye),dFdy(eye)));
- vec3 col=texture2D(imageHDR,st).rgb;
  if(-eye.z<75.){
   float shadow=0.;
   vec2 delta=pixel*clamp(92./max(.1,-eye.z),1.5,14.);
@@ -47,8 +58,13 @@ void main(){
   }
   col+=vec3(1.,.84,.62)*scatter*lit*span*(.000027+.00019*phase);
  }
- vec3 halo=textureLod(imageHDR,st,2.).rgb*.6+textureLod(imageHDR,st,4.).rgb*.4;
- col+=max(halo-vec3(.78),vec3(0.))*.23;
+ halo=textureLod(imageHDR,st,2.).rgb*.6+textureLod(imageHDR,st,4.).rgb*.4;
+ }
+ col+=min(vec3(.25),max(halo-vec3(.78),vec3(0.))*.18);
+ // Keep neutral concrete neutral, cooling shade and warming highlights.
+ float light=dot(col,luma);
+ col=mix(vec3(light),col,1.035)*mix(vec3(.975,1.,1.035),vec3(1.035,1.01,.97),smoothstep(.06,.94,light));
+ col=max(vec3(0.),col);
  gl_FragColor=vec4(col,1.);
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
@@ -60,6 +76,7 @@ export class CityLight {
  private screen=new THREE.Scene()
  private ortho=new THREE.OrthographicCamera(-1,1,1,-1,0,2)
  private u={
+  detailed:{value:false},
   imageHDR:{value:this.hdr.texture},sceneDepth:{value:this.hdr.depthTexture},
   sunDepth:{value:null as THREE.Texture|null},lightSpace:{value:new THREE.Matrix4()},
   eyeToWorld:{value:new THREE.Matrix4()},inverseProjection:{value:new THREE.Matrix4()},
@@ -74,7 +91,14 @@ export class CityLight {
  private normal=new THREE.Vector3()
  private lastCheck=-Infinity
  private near=false
- constructor(){this.screen.add(this.quad)}
+ private detailed:boolean
+ constructor(detailed:boolean){
+  this.detailed=detailed
+  this.u.detailed.value=detailed
+  this.hdr.texture.generateMipmaps=detailed
+  if(!detailed)this.hdr.texture.minFilter=THREE.LinearFilter
+  this.screen.add(this.quad)
+ }
  draw(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:THREE.PerspectiveCamera,world:DriveWorld,sun:THREE.DirectionalLight,env:CityEnvironment){
   renderer.getDrawingBufferSize(this.size)
   const scale=Math.min(1,Math.sqrt(2304000/(this.size.x*this.size.y)))
@@ -82,7 +106,7 @@ export class CityLight {
   this.hdr.setSize(w,h)
   const river=world.river,mesh=world.waterMesh,m=this.mirror
   const now=performance.now()
-  if(now-this.lastCheck>400){this.lastCheck=now;this.near=world.nearWater()}
+  if(this.detailed&&now-this.lastCheck>400){this.lastCheck=now;this.near=world.nearWater()}
   camera.updateMatrixWorld()
   if(mesh&&this.near&&camera.position.y>0){
    m.position.y=-.13

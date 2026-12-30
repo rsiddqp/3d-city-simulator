@@ -1,5 +1,5 @@
 import {heightOn} from './elevation.ts'
-import {laneIndex} from './driving.ts'
+import {laneIndex,roadDistance} from './driving.ts'
 import {distance,move,type Location} from './geo.ts'
 import {bearing} from './navigation.ts'
 import type {ActorKind,StreetSegment} from './traffic.ts'
@@ -79,6 +79,10 @@ export class TrafficSimulation{
  private limits:Record<ActorKind,number>={car:36,pedestrian:56,tram:5}
  private random(){this.seed=(Math.imul(this.seed,1664525)+1013904223)>>>0;return this.seed/4294967296}
  receive(segments:StreetSegment[],p:Location,blocked:(p:Location)=>boolean,environment:TrafficEnvironment={},heading=0,playerCar?:Location){
+  if(this.environment.road===undefined&&environment.road){
+   this.routes.clear()
+   this.actors=this.actors.filter(a=>a.kind!=='car'||a.leg.edge.segment.bridge||!environment.sidewalk?.(a.position)||environment.road?.(a.position))
+  }
   this.blocked=blocked;this.environment=environment;this.focusHeading=heading;this.playerCar=playerCar
   if(!segments.length)return
   if(this.origin&&distance(this.origin,p)>650){this.actors=[];this.initialized=false}
@@ -125,6 +129,14 @@ export class TrafficSimulation{
  }
  setWeather(rain:number){this.rain=Math.max(0,Math.min(1,rain))}
  setDensity(kind:ActorKind,n:number){this.limits[kind]=Math.max(0,Math.round(n))}
+ private laneClear(p:Location,e:Edge,next?:Edge){
+  const env=this.environment
+  const fits=(s:StreetSegment)=>roadDistance(p,s)<=s.width/2-.86
+  if(!fits(e.segment)&&!(next&&fits(next.segment)))return false
+  if(e.segment.bridge||next?.segment.bridge)return true
+  if(env.road?.(p))return true
+  return !env.sidewalk?.(p)&&!(env.road&&env.covers?.(p))
+ }
  private route(e:Edge,k:ActorKind,side:number):Leg|undefined{
   const key=e.segment.key+'|'+e.dir+':'+k+':'+(k==='pedestrian'&&e.segment.kind==='road'?side:0)
   if(this.routes.has(key))return this.routes.get(key)||undefined
@@ -134,21 +146,24 @@ export class TrafficSimulation{
   const points:Location[]=[]
   // Find an actual usable lane/footway for each sample instead of dropping
   // the entire street when the guessed sidewalk is inside a building.
-  const n=Math.max(1,Math.ceil(len/7)),env=this.environment
+  const n=Math.max(1,Math.ceil(len/(k==='car'?4:7))),env=this.environment
   let previousOffset:number|undefined
   for(let i=0;i<=n;i++){
    const center=move(e.start,e.heading,inset+len*i/n)
-   const nominal=k==='car'?-Math.min(e.segment.width*.30,4):e.segment.kind==='path'?-.38:side*(e.segment.width/2+1.35)-.47
-   let offsets=k==='car'?[-3.6,-4.8,-2.3,-6.1,-1.7,-7.4]:e.segment.kind==='path'?[nominal,0,.5,-.5,1,-1,2,-2]:Array.from({length:35},(_,j)=>side*(1.5+j*.6))
+   const nominal=k==='car'?lane(e,k,side):e.segment.kind==='path'?-.38:side*(e.segment.width/2+1.35)-.47
+   let offsets=k==='car'?[nominal,nominal+.65,nominal-.65,-.55,0]:e.segment.kind==='path'?[nominal,0,.5,-.5,1,-1,2,-2]:Array.from({length:35},(_,j)=>side*(1.5+j*.6))
    if(e.segment.bridge)offsets=[nominal]
-   else if(!env.covers?.(center))offsets=[nominal,...offsets]
-   const candidates=offsets.map(o=>({o,p:move(center,e.heading+90,o)})).filter(x=>!this.blocked(x.p)&&(k!=='pedestrian'||!env.road?.(x.p)||e.segment.kind==='path'&&e.segment.length<14))
+   else if(k!=='car'&&!env.covers?.(center))offsets=[nominal,...offsets]
+   const candidates=offsets.map(o=>({o,p:move(center,e.heading+90,o)})).filter(x=>!this.blocked(x.p)&&(k==='car'?this.laneClear(x.p,e):!env.road?.(x.p)||e.segment.kind==='path'&&e.segment.length<14))
    const actual=candidates.filter(x=>k==='car'?env.road?.(x.p):env.sidewalk?.(x.p))
    // An OSM footpath is already a valid pedestrian corridor. For roads prefer
    // the measured footway, and only infer an unobstructed edge if it is absent.
    const usable=actual.length?actual:candidates.filter(x=>Math.abs(x.o-nominal)<(k==='car'?2.5:e.segment.kind==='path'?2.1:4.0))
    usable.sort((a,b)=>(Math.abs(a.o-nominal)*.48+Math.abs(a.o-(previousOffset??nominal))*1.4)-(Math.abs(b.o-nominal)*.48+Math.abs(b.o-(previousOffset??nominal))*1.4))
-   const best=usable.find(x=>!points.length||[.25,.5,.75].every(t=>!this.blocked(lerp(points[points.length-1],x.p,t))))
+   const best=usable.find(x=>!points.length||[.25,.5,.75].every(t=>{
+    const q=lerp(points[points.length-1],x.p,t)
+    return !this.blocked(q)&&(k!=='car'||this.laneClear(q,e))
+   }))
    if(!best){this.routes.set(key,null);return undefined}
    points.push(best.p);previousOffset=best.o
   }
@@ -184,7 +199,7 @@ export class TrafficSimulation{
    for(const side of sides){
     const following=this.route(n,a.kind,side);if(!following)continue
     const transition=connector(end,e,n,a.kind,side,following)
-    if(a.kind!=='tram'&&transition.points.some(x=>this.blocked(x)))continue
+    if(a.kind!=='tram'&&transition.points.some(x=>this.blocked(x)||a.kind==='car'&&!this.laneClear(x,e,n)))continue
     a.side=side;if(a.kind==='car'){(a.visited??=[e.segment.key]).push(n.segment.key);if(a.visited.length>24)a.visited.shift()}return transition
    }
   }
@@ -396,8 +411,12 @@ export class TrafficSimulation{
    }
    const s=sample(a.leg,a.along)
    const yaw=a.id===this.speaker&&a.dwell>0?bearing(a.position,p):a.kind==='tram'&&Math.abs(delta(s.heading,a.heading))>90?(s.heading+180)%360:s.heading;a.heading=(a.heading+delta(yaw,a.heading)*(1-Math.exp(-dt*(a.kind==='tram'?5:9)))+360)%360
-   if(a.impulse>.015){const shifted=move({lat:s.point.lat+a.offset.lat,lng:s.point.lng+a.offset.lng},a.impactHeading,a.impulse*dt);if(!this.blocked(shifted)){a.offset={lat:shifted.lat-s.point.lat,lng:shifted.lng-s.point.lng}}a.impulse*=Math.exp(-dt*3)}
+   if(a.impulse>.015){const shifted=move({lat:s.point.lat+a.offset.lat,lng:s.point.lng+a.offset.lng},a.impactHeading,a.impulse*dt);if(!this.blocked(shifted)&&(a.kind!=='car'||this.laneClear(shifted,l.edge,l.next))){a.offset={lat:shifted.lat-s.point.lat,lng:shifted.lng-s.point.lng}}a.impulse*=Math.exp(-dt*3)}
    if(a.impact<=0){const decay=Math.exp(-dt*.48);a.offset.lat*=decay;a.offset.lng*=decay}
+   if(a.kind==='car'&&(a.offset.lat||a.offset.lng)){
+    const shifted={lat:s.point.lat+a.offset.lat,lng:s.point.lng+a.offset.lng}
+    if(!this.laneClear(shifted,a.leg.edge,a.leg.next)||this.blocked(shifted))a.offset={lat:0,lng:0}
+   }
    a.position={lat:s.point.lat+a.offset.lat,lng:s.point.lng+a.offset.lng};a.phase+=a.speed*dt*5;a.stalled=a.speed<.25?(a.stalled||0)+dt:0
   }
  }

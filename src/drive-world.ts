@@ -1,3 +1,4 @@
+import {fence} from './fence'
 import {RiverLight,streetMaterials} from './materials'
 import {quay} from './riverfront'
 import {WallCoverage} from './wall-coverage'
@@ -300,6 +301,7 @@ export class DriveWorld{
  activeDecks:StreetSegment[]=[]
  private builtSpans=new Map<string,StreetSegment>()
  private requested?:Location
+ private perimeter=fence()
  private landmarks=new DistrictLandmarks()
  private materials:Record<string,THREE.Material>
  readonly ground:THREE.Mesh
@@ -353,7 +355,7 @@ export class DriveWorld{
   // Split the 1.8 km plane so depth interpolation stays below thin paving layers.
   this.ground=new THREE.Mesh(new THREE.PlaneGeometry(1800,1800,36,36),new THREE.MeshStandardMaterial({map:tex,roughness:1,color:0xffffff}))
   this.ground.rotation.x=-Math.PI/2;this.ground.position.y=-.21;this.ground.frustumCulled=false
-  this.group.add(this.ground,this.terrain,this.landmarks.group)
+  this.group.add(this.ground,this.terrain,this.landmarks.group,this.perimeter.group)
  }
  setEnvironment(night:number,rain:number){
   for(const key of ['old','modern','station','stationGround','cathedral','heritage','storey']){
@@ -719,6 +721,7 @@ export class DriveWorld{
   }finally{if(!committed)next.traverse(o=>{if(o instanceof THREE.Mesh)o.geometry.dispose()})}
  }
  update(position:Location){
+  this.perimeter.update(position)
   this.landmarks.update(position)
   this.river.update(performance.now()*.001)
   const water=(this.materials.water as THREE.MeshStandardMaterial).map;if(water){const t=performance.now()*.000006;water.offset.set(t%1,(t*.67)%1)}

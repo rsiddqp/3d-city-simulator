@@ -71,6 +71,11 @@ export class PlayerVehicle {
   this.beam.rotation.x=-Math.PI/2;this.beam.position.set(0,.10,-10);this.beam.visible=false;this.group.add(this.beam)
   this.group.visible=false
  }
+ bump(car:VehicleState){
+  if(!car.kerb||this.motion.matches)return 0
+  const t=1-car.kerb/.34
+  return Math.sin(t*2*Math.PI)*(1-t)*.105
+ }
  setNight(night:number){this.night=night;this.headLights.emissiveIntensity=.3+night*2;this.beam.visible=night>.08;(this.beam.material as THREE.MeshBasicMaterial).opacity=night*.7}
  update(car:VehicleState|undefined,position:Location,dt:number,braking:boolean){
   this.group.visible=!!car;if(!car)return

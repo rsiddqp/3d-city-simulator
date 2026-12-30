@@ -5,11 +5,11 @@ import type {Bike} from './bike'
 import {Handlebars} from './handlebars'
 import * as THREE from 'three'
 import type {Location} from './geo'
-import {move} from './geo'
+import {distance,move} from './geo'
 import {DriveWorld,local,type WorldData} from './drive-world'
 import {chaseState,smoothChase,type ChaseState} from './chase-camera'
 import {cityEnvironment,type CityEnvironment} from './live-city'
-import {FrameQuality} from './frame-work'
+import {FrameQuality,renderScale,type Preset} from './frame-work'
 
 /** This renderer owns a real perspective camera; MapLibre is a data provider,
  * not the driving viewport. All distances are in metres. */
@@ -29,7 +29,10 @@ export class DriveRenderer {
  private dropCount=260
  private effects?:CityLight
  private highSun?:THREE.DirectionalLight
- private quality:0|1|2=0
+ private quality:'Auto'|Preset='Auto'
+ private compact:boolean
+ private lastShadow=0
+ private lastPosition?:Location
  private skyDome:THREE.Mesh
  car?:VehicleState
  private motion=matchMedia('(prefers-reduced-motion: reduce)')
@@ -44,7 +47,7 @@ export class DriveRenderer {
  private lastHeight=0
  private ratio=0
  private smoothFrame=16.7
- private autoQuality=new FrameQuality(1)
+ private autoQuality:FrameQuality
  private needsResize=true
  private observer:ResizeObserver
  private frameSamples:number[]=[]
@@ -58,13 +61,14 @@ export class DriveRenderer {
   // Construct the WebGL context before allocating world resources; failure can
   // fall back to the original map view with all controls still intact.
   const compact=matchMedia('(max-width: 760px), (pointer: coarse)').matches
-  this.ratio=Math.min(window.devicePixelRatio||1,compact?.82:1.0)
-  this.autoQuality=new FrameQuality(this.ratio,compact?.55:.65)
-  this.renderer=new THREE.WebGLRenderer({antialias:!compact,powerPreference:'high-performance',alpha:false})
+  this.compact=compact
+  this.ratio=1
+  this.autoQuality=new FrameQuality(compact?30:60)
+  this.renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance',alpha:false})
   this.observer=new ResizeObserver(()=>{this.needsResize=true});this.observer.observe(container)
   const sun=scene.children.find(o=>o instanceof THREE.DirectionalLight) as THREE.DirectionalLight
   if(sun){
-   if(!compact&&this.renderer.extensions.has('EXT_color_buffer_float'))this.highSun=sun
+   if(this.renderer.extensions.has('EXT_color_buffer_float'))this.highSun=sun
    sun.castShadow=true
    const size=compact?512:1024,r=compact?49:86
    sun.shadow.mapSize.set(size,size)
@@ -73,6 +77,7 @@ export class DriveRenderer {
    sun.shadow.bias=-.00024;sun.shadow.normalBias=.18
    sun.shadow.intensity=.55
    this.renderer.shadowMap.enabled=true
+   this.renderer.shadowMap.autoUpdate=false
    this.renderer.shadowMap.type=compact?THREE.BasicShadowMap:THREE.PCFSoftShadowMap
   }
   this.renderer.outputColorSpace=THREE.SRGBColorSpace
@@ -83,6 +88,7 @@ export class DriveRenderer {
   this.renderer.domElement.addEventListener('webglcontextlost',event=>{event.preventDefault();this.stop();onContextLoss()})
   this.container.append(this.renderer.domElement)
   this.world=new DriveWorld(compact)
+  this.applyPreset()
   this.scene.add(this.world.group);this.world.group.visible=false
   this.skyDome=new THREE.Mesh(new THREE.SphereGeometry(1100,24,12),new THREE.ShaderMaterial({
     side:THREE.BackSide,depthWrite:false,fog:false,
@@ -155,18 +161,25 @@ void main(){
   this.drops.geometry.getAttribute('position').needsUpdate=true
  }
  refresh(data:WorldData,p:Location){if(this.active)this.world.receive(data,p)}
+ private applyPreset(){
+  const preset=this.quality==='Auto'?this.autoQuality.preset:this.quality
+  const hdr=!!this.highSun&&preset!=='Low'
+  const detail=preset==='High'&&!this.compact
+  this.container.dataset.preset=preset
+  this.container.dataset.targetFps=String(this.autoQuality.target)
+  this.container.dataset.hdr=String(hdr)
+  this.world.river.weight.value=0;this.world.river.reflection.value=null
+  this.effects?.dispose()
+  this.effects=hdr?new CityLight(detail):undefined
+  this.ratio=Math.min(renderScale(preset,this.compact),window.devicePixelRatio||1)
+  this.needsResize=true
+ }
  cycleQuality(){
-  this.quality=((this.quality+1)%3) as 0|1|2
-  if(this.quality===2&&this.highSun)this.effects=new CityLight()
-  else if(this.effects){
-   this.world.river.weight.value=0;this.world.river.reflection.value=null
-   this.effects.dispose();this.effects=undefined
-  }
-  this.container.dataset.hdr=String(!!this.effects)
-  const device=window.devicePixelRatio||1
-  this.ratio=this.quality===1?Math.min(.72,device):this.quality===2?Math.min(1.5,device):this.autoQuality.scale
+  const modes=['Auto','Low','Medium','High'] as const
+  this.quality=modes[(modes.indexOf(this.quality)+1)%modes.length]
+  this.applyPreset()
   this.resize(true)
-  return ['Auto','Smooth','High'][this.quality]
+  return this.quality
  }
  private resize(force=false){
   if(!force&&!this.needsResize)return
@@ -190,11 +203,11 @@ void main(){
   const wantedFov=baseFov+(reduced?0:speedFov)
   const nextFov=this.camera.fov+(wantedFov-this.camera.fov)*(1-Math.exp(-5*dt))
   if(Math.abs(nextFov-this.camera.fov)>.005){this.camera.fov=nextFov;this.camera.updateProjectionMatrix()}
-  if(rawDt>0&&rawDt<.5){
-   const ms=rawDt*1000;this.smoothFrame=this.smoothFrame*.95+ms*.05
+  if(rawDt>0&&rawDt<3){
+   const ms=Math.min(500,rawDt*1000);this.smoothFrame=this.smoothFrame*.95+ms*.05
    this.frameSamples.push(ms);if(this.frameSamples.length>120)this.frameSamples.shift()
-   if(this.quality===0&&this.autoQuality.update(ms)){
-    this.ratio=this.autoQuality.scale;this.resize(true)
+   if(this.autoQuality.update(ms)&&this.quality==='Auto'){
+    this.applyPreset();this.resize(true)
    }
   }
   if(bike){
@@ -221,6 +234,12 @@ void main(){
   this.scene.matrixAutoUpdate=false
   this.scene.matrix.makeShear(g.x,0,0,0,0,g.z)
   this.scene.matrixWorldNeedsUpdate=true
+  // The floating origin changes with movement. While stationary, reuse
+  // static shadows between updates instead of drawing the city twice.
+  const now=performance.now()
+  if(!this.lastPosition||now-this.lastShadow>140||distance(this.lastPosition,p)>.08){
+   this.lastShadow=now;this.lastPosition={...p};this.renderer.shadowMap.needsUpdate=true
+  }
   if(this.effects&&this.highSun)this.effects.draw(this.renderer,this.scene,this.camera,this.world,this.highSun,this.environment)
   else this.renderer.render(this.scene,this.camera)
   this.scene.matrixAutoUpdate=true
@@ -229,7 +248,7 @@ void main(){
    this.cockpit??=new Handlebars()
    this.cockpit.draw(this.renderer,bike,this.camera.aspect,this.environment.daylight)
   }
-  if(performance.now()-this.lastMetrics>1000){this.lastMetrics=performance.now();this.container.dataset.resolutionScale=this.ratio.toFixed(2);this.container.dataset.frameTime=this.smoothFrame.toFixed(1);const sorted=[...this.frameSamples].sort((a,b)=>a-b);this.container.dataset.frameP95=(sorted[Math.floor((sorted.length-1)*.95)]||0).toFixed(1);this.container.dataset.drawCalls=String(this.renderer.info.render.calls);this.container.dataset.triangles=String(this.renderer.info.render.triangles)}
+  if(performance.now()-this.lastMetrics>1000){this.lastMetrics=performance.now();this.container.dataset.resolutionScale=this.ratio.toFixed(2);this.container.dataset.frameTime=this.smoothFrame.toFixed(1);this.container.dataset.fps=this.autoQuality.fps.toFixed(1);const sorted=[...this.frameSamples].sort((a,b)=>a-b);this.container.dataset.frameP95=(sorted[Math.floor((sorted.length-1)*.95)]||0).toFixed(1);this.container.dataset.drawCalls=String(this.renderer.info.render.calls);this.container.dataset.triangles=String(this.renderer.info.render.triangles)}
  }
  private chase(p:Location,heading:number,wide:boolean,speed:number,driving:boolean,dt:number,blocked:(p:Location)=>boolean){
   const motion=!this.motion.matches

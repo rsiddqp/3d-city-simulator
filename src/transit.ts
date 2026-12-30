@@ -1,3 +1,4 @@
+import {physicalWays,trackOffset} from './western-crossings.ts'
 import {distance,move,type Location} from './geo.ts'
 import {heightOn} from './elevation.ts'
 import type {StreetSegment} from './traffic.ts'
@@ -58,25 +59,49 @@ export function shapePoint(path:number[],along:number){
  const f=(along-path[a])/span,x=path[b+1]-path[a+1],y=path[b+2]-path[a+2]
  return {lng:144.96+(path[a+1]+x*f)/1e6,lat:-37.81+(path[a+2]+y*f)/1e6,heading:Math.atan2(x*.79,y)*180/Math.PI}
 }
-export type Pose=Location&{heading:number,lift:number}
+export type Pose=Location&{heading:number,lift:number,mapped?:boolean}
+// Index once per streamed network instead of scanning every road for
+// every bogie each frame. Mirror the paired rails drawn on Collins.
+const indexes=new WeakMap<StreetSegment[],Map<number,StreetSegment[]>>()
+function nearby(p:Location,roads:StreetSegment[]){
+ let cells=indexes.get(roads)
+ const cell=(x:number)=>Math.floor(x*2000)
+ if(!cells){
+  cells=new Map()
+  for(const s of physicalWays(roads)){
+   if(s.kind==='path')continue
+   const pad=.00023
+   for(let i=cell(Math.min(s.a.lng,s.b.lng)-pad);i<=cell(Math.max(s.a.lng,s.b.lng)+pad);i++)
+    for(let j=cell(Math.min(s.a.lat,s.b.lat)-pad);j<=cell(Math.max(s.a.lat,s.b.lat)+pad);j++){
+     const key=i*1000000+j,list=cells.get(key)??[]
+     list.push(s);cells.set(key,list)
+    }
+  }
+  indexes.set(roads,cells)
+ }
+ return cells.get(cell(p.lng)*1000000+cell(p.lat))??[]
+}
 export function align(p:Location&{heading:number},roads:StreetSegment[],bus:boolean):Pose{
- let score=bus?10:6,point={...p,lift:0}
+ let score=bus?10:9,point:Pose={...p,lift:0,mapped:false}
  const h=p.heading*Math.PI/180
- for(const s of roads){
-  if(s.kind!==(bus?'road':'rail'))continue
+ for(const s of nearby(p,roads)){
+  const collins=!bus&&s.profile?.crossing==='collins'
+  if(!collins&&s.kind!==(bus?'road':'rail')||bus&&s.width<5)continue
   const x=(p.lng-s.a.lng)*87837,y=(p.lat-s.a.lat)*111195
-  if(Math.abs(x)>s.length+11||Math.abs(y)>s.length+11)continue
   const a=s.heading*Math.PI/180,match=Math.cos(a-h)
-  if(Math.abs(match)<.82||s.oneway&&bus&&match<0)continue
+  if(Math.abs(match)<.65||s.oneway&&match<0)continue
   const t=x*Math.sin(a)+y*Math.cos(a)
-  if(t<-.5||t>s.length+.5)continue
+  const along=Math.min(s.length,Math.max(0,t))
+  if(Math.abs(t-along)>2)continue
   const offset=x*Math.cos(a)-y*Math.sin(a)
-  const lane=bus?-(match>0?1:-1)*Math.min(s.width*.25,3):0
-  const cost=Math.abs(offset-lane)+5*(1-Math.abs(match))
+  const lane=(match>0?-1:1)*(bus?Math.min(s.width*.25,3):1.75)
+  const target=bus?lane:collins?trackOffset+lane:0
+  const cost=Math.abs(offset-target)+Math.abs(t-along)*2+5*(1-Math.abs(match))+
+    (!bus&&!collins&&offset*match<0?1.3:0)
   if(cost>=score)continue
   score=cost
-  const q=move(p,s.heading+90,lane-offset)
-  point={...q,heading:s.heading+(match<0?180:0),lift:heightOn(s,q)}
+  const q=move(move(s.a,s.heading,along),s.heading+90,target)
+  point={...q,heading:s.heading+(match<0?180:0),lift:heightOn(s,q),mapped:true}
  }
  return point
 }
@@ -132,8 +157,9 @@ export function sectionPose(u:Unit,index:number,roads:StreetSegment[]){
  const front=shapePoint(u.service.path,u.along+index*49+42)
  const rear=shapePoint(u.service.path,u.along+index*49-42)
  const q=align(pt,roads,false)
- if(front&&rear)q.heading=Math.atan2((front.lng-rear.lng)*.79,front.lat-rear.lat)/radians
- return u.shift?{...q,...move(q,q.heading-90,u.shift)}:q
+ if(!q.mapped&&front&&rear)q.heading=Math.atan2((front.lng-rear.lng)*.79,front.lat-rear.lat)/radians
+ if(!q.mapped&&u.mapped)return {...u,...move(u,u.heading,index*4.9)}
+ return !q.mapped&&u.shift?{...q,...move(q,q.heading-90,u.shift)}:q
 }
 
 // A leader on a bend may already be outside the follower's forward cone.
@@ -240,6 +266,7 @@ export class Timetable{
      const pt=shapePoint(s.path,along)
      if(!pt)break
      const unit={...align(pt,roads,s.bus),service:s,along,speed:0}
+     if(roads.length&&!unit.mapped)continue
      if(occupied(unit,this.units.values()))continue
      this.units.set(s.id,unit)
      this.pending.delete(s.id)
@@ -275,11 +302,16 @@ export class Timetable{
    u.along+=travel*10
    const pt=shapePoint(s.path,u.along)
    if(!pt){this.units.delete(id);continue}
+   const next=align(pt,roads,s.bus)
+   if(roads.length&&!next.mapped){this.units.delete(id);continue}
+   if(next.mapped){
+    Object.assign(u,next);u.shift=0
+    continue
+   }
    let shift=0
    if(!s.bus)for(const b of this.units.values())if(b!==u)shift=Math.max(shift,separation(u,b))
    const old=u.shift??0
    u.shift=old+Math.max(-dt,Math.min(1.5*dt,shift-old))
-   const next=align(pt,roads,s.bus)
    if(u.shift)Object.assign(next,move(next,next.heading-90,u.shift))
    const blend=Math.min(1-Math.exp(-10*dt),16*dt/Math.max(.001,distance(u,next)))
    u.lng+=(next.lng-u.lng)*blend;u.lat+=(next.lat-u.lat)*blend;u.lift=next.lift

@@ -4,7 +4,7 @@ import { distance,move,inBounds,type Location } from './geo.ts'
 import { bearing,closestOnPath } from './navigation.ts'
 import type { StreetSegment } from './traffic.ts'
 
-export type VehicleState = {position:Location;heading:number;speed:number;steering:number;damage?:number;slip?:number;charge?:number;boost?:number;impact?:number;slide?:number}
+export type VehicleState = {position:Location;heading:number;speed:number;steering:number;damage?:number;slip?:number;charge?:number;boost?:number;impact?:number;slide?:number;kerb?:number;onRoad?:boolean}
 export type DriveInput = {throttle:number;steering:number;brake:boolean;drift?:boolean}
 export type DriveResult = VehicleState & {hit:boolean}
 const clamp=(n:number,a:number,b:number)=>Math.max(a,Math.min(b,n))
@@ -35,14 +35,33 @@ export function canFitCar(p:Location,heading:number,roads:StreetSegment[],blocke
  }
  return true
 }
-/** Keep the chassis inside the mapped carriageway, allowing minor seam error. */
-export function canDriveAt(p:Location,heading:number,roads:StreetSegment[],blocked:(p:Location)=>boolean){
- if(!inBounds(p)||blocked(p)||!isRoad(p,roads,-.45))return false
- for(const front of [-1.95,1.95])for(const side of [-.87,.87]){
-  const corner=move(move(p,heading,front),heading+90,side)
-  if(!inBounds(corner)||blocked(corner)||!isRoad(corner,roads,-1.45))return false
+// Physical collision is independent of the inferred lane width. Only
+// road-bound callers require a mapped carriageway beneath every wheel.
+export function clearChassis(p:Location,heading:number,blocked:(p:Location)=>boolean){
+ if(!inBounds(p)||blocked(p))return false
+ for(const front of [-1.95,1.95]){
+  const axle=move(p,heading,front)
+  for(const side of [-.87,.87]){
+   const corner=move(axle,heading+90,side)
+   if(!inBounds(corner)||blocked(corner))return false
+  }
  }
  return true
+}
+export function canDriveAt(p:Location,heading:number,roads:StreetSegment[],blocked:(p:Location)=>boolean){
+ return isRoad(p,roads,-.45)&&clearChassis(p,heading,q=>blocked(q)||!isRoad(q,roads,-1.45))
+}
+export function kerbResponse(car:VehicleState,onRoad:boolean,dt:number){
+ const crossed=car.onRoad!==undefined&&car.onRoad!==onRoad
+ car.kerb=Math.max(0,(car.kerb??0)-dt)
+ if(crossed&&car.kerb===0&&Math.abs(car.speed)>1.5){
+  car.kerb=.34
+  car.speed*=.968
+ }
+ car.onRoad=onRoad
+ // A gentle rolling penalty beyond the kerb. Even at low speed the
+ // driver can turn back onto the street without reversing.
+ if(!onRoad)car.speed*=Math.exp(-dt*.56)
 }
 export function parkNear(p:Location,roads:StreetSegment[],blocked:(p:Location)=>boolean,preferredHeading?:number,occupied:(p:Location)=>boolean=()=>false):VehicleState|undefined{
  const candidates:{car:VehicleState;score:number}[]=[]
