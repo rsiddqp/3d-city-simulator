@@ -172,11 +172,19 @@ export class AvatarLayer implements CustomLayerInterface {
   trafficImpact(previous:Location,next:Location,heading:number,speed:number){return this.traffic.impact(previous,next,heading,speed)}
   trafficSignal(p:Location,h:number){return this.traffic.signal(p,h)}
   setWorldDetail(visible:boolean) { this.trees.setVisible(visible);this.furniture.group.visible=visible;this.traffic.group.visible=visible;this.facades.group.visible=visible&&!this.nativeDriving;this.urban.group.visible=visible;this.storefronts.group.visible=visible;this.vehicle.group.visible=visible;this.avatar.visible=visible; this.map?.triggerRepaint() }
+  private ensureRenderer(){
+    if(!this.driveRenderer)this.driveRenderer=new DriveRenderer(this.scene,document.getElementById('drive-viewport')!,()=>{this.stopDriving();window.dispatchEvent(new Event('drive-renderer-lost'))})
+    return this.driveRenderer
+  }
+  *prepareDriving(data:WorldData,p:Location){
+    try{yield* this.ensureRenderer().world.prepare(data,p)}
+    catch(error){console.warn('Could not prepare the 3D view',error)}
+  }
   startDriving(data:WorldData,heading:number,wide:boolean,driving=true){
     try{
-      if(!this.driveRenderer)this.driveRenderer=new DriveRenderer(this.scene,document.getElementById('drive-viewport')!,()=>{this.stopDriving();window.dispatchEvent(new Event('drive-renderer-lost'))})
-      if(!this.driveRenderer.start(data,this.position,heading,wide,driving))return false
-      if(this.environment)this.driveRenderer.setEnvironment(this.environment)
+      const renderer=this.ensureRenderer()
+      if(!renderer.start(data,this.position,heading,wide,driving))return false
+      if(this.environment)renderer.setEnvironment(this.environment)
       this.facades.group.visible=false;this.avatar.visible=!driving
       // Avoid duplicate surface meshes in the dedicated driving terrain.
       this.urban.setDriving(true);this.map?.triggerRepaint();return true

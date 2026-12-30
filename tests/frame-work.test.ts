@@ -19,3 +19,12 @@ for(const target of [30,60] as const)test('auto graphics uses sustained frame ra
  run(30,target);assert.equal(q.preset,'High')
  run(3,target/2);assert.equal(q.preset,'Medium')
 })
+test('a late worker result cannot commit a cancelled geography job',async()=>{
+ const queue=new FrameWork(),events:string[]=[]
+ function* task(id:string){yield Promise.resolve();events.push(id)}
+ queue.schedule('roads',task('old'));queue.run()
+ queue.schedule('roads',task('new'));queue.run()
+ await Promise.resolve()
+ queue.run()
+ assert.deepEqual(events,['new'])
+})

@@ -183,7 +183,7 @@
 #bike-dial.engaged{border-color:var(--accent)}
 #bike-dial.braking{--accent:#ff9969}
 #bike-dial.engaged em{transition:none;background:var(--accent)}
-@media(max-width:480px){#app .brand{display:none}#app .top-actions #drive-quality{font-size:0;min-width:41px;padding:4px}#drive-quality::after{content:"◈";font-size:16px}#app .top-actions{width:100%;justify-content:space-between}#app .top-actions .icon-btn{min-height:42px;min-width:36px}}
+@media(max-width:480px){#app .brand{display:none}#app .top-actions #drive-quality{font-size:0;min-width:41px;padding:4px}#drive-quality::after{content:attr(data-level);font-size:10px;font-weight:750}#app .top-actions{width:100%;justify-content:space-between}#app .top-actions .icon-btn{min-height:42px;min-width:36px}}
 @media(max-width:850px){#app.cycling .location,#app.cycling .wiki-panel.collapsed .eyebrow,#app.cycling .wiki-panel.collapsed h2{display:none}#app.cycling .wiki-panel.collapsed{top:65px;right:10px}#app.cycling .wiki-panel:not(.collapsed){top:65px}}
 @media(min-width:851px) and (max-width:1100px){#app .top-actions .status,#app .brand div{display:none}}
 @media(min-width:851px) and (pointer:fine){#bike-dial{width:116px;opacity:.7}#bike-dial:hover{opacity:1}}

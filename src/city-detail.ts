@@ -57,10 +57,22 @@ export class CityDetail{
  readonly signals:SignalSite[]
  readonly bounds:Packed['bounds']
  private index:SurfaceIndex
+ private chunks=new Map<number,DetailedSurface[]>()
+ private chunkKey(s:DetailedSurface){
+  return Math.floor(s.minX*400)*1000000+Math.floor(s.minY*500)
+ }
+ surfaceChunks(p:Location,radius:number){
+  const keys=new Set<number>()
+  for(const s of this.nearSurfaces(p,radius))if(s.kind!==7)keys.add(this.chunkKey(s))
+  return Array.from(keys,k=>this.chunks.get(k)!)
+ }
  private parts=new Map<number,MapGeoJSONFeature[]>()
  private structures:SpatialIndex<MapGeoJSONFeature>
  readonly terrain?:number[]
- constructor(raw:Packed){
+ private core:Packed["bounds"]
+ constructor(raw:Packed,extra?:Packed){
+  this.core=raw.bounds
+  if(extra)raw={...raw,bounds:extra.bounds,buildings:raw.buildings.concat(extra.buildings),surfaces:raw.surfaces.concat(extra.surfaces)}
   this.terrain=raw.terrain
   this.bounds=raw.bounds
   const decode=(packed:number[][])=>packed.map(r=>{const ring:Ring=[];for(let i=0;i<r.length;i+=2)ring.push([raw.origin[0]+r[i]/1e6,raw.origin[1]+r[i+1]/1e6]);ring.push(ring[0]);return ring})
@@ -90,14 +102,31 @@ export class CityDetail{
     // A pitched roof must never replace the bearing surface of a tower.
     if(q.render_min_height>=p.render_height-.05)p.supports_upper=true
    }
-   p.render_min_height=supportedBase(id,p.render_min_height,p.render_height,below)
+   // Correct surveyed openings once, before rendering and collision indexing.
+   const base=supportedBase(id,p.render_min_height,p.render_height,below)
+   p.render_min_height=id===817439?Math.max(6,base):id===812676&&p.render_height===11.7?0:base
+   if(id===812676&&((base===0&&p.render_height===5)||(base===5&&p.render_height===8.3)||(base===8.3&&p.render_height===17.6)))p.station_shell=true
   }
   for(const [kind,rings] of raw.surfaces){const poly=decode(rings);this.surfaces.push({kind,poly,...bbox(poly)})}
   this.structures=new SpatialIndex(this.buildings,(_,i)=>boxes[i])
+  for(const s of this.surfaces){
+   if(s.kind===7)continue
+   const k=this.chunkKey(s),chunk=this.chunks.get(k)??[]
+   chunk.push(s);this.chunks.set(k,chunk)
+  }
   this.index=new SurfaceIndex(this.surfaces,s=>s)
   this.signals=raw.signals.map(([id,lng,lat,kind,name])=>({id:String(id),position:{lng,lat},kind,name}))
  }
- covers(p:Location){return p.lng>=this.bounds[0]+.0001&&p.lat>=this.bounds[1]+.0001&&p.lng<=this.bounds[2]-.0001&&p.lat<=this.bounds[3]-.0001}
+ private insideCore(p:Location){
+  const [w,s,e,n]=this.core
+  return p.lng>=w+.0001&&p.lat>=s+.0001&&p.lng<=e-.0001&&p.lat<=n-.0001
+ }
+ covers(p:Location){
+  return this.insideCore(p)||this.road(p)||this.sidewalk(p)
+ }
+ private measuredBuilding(p:Location){
+  return this.insideCore(p)||this.nearBuildings(p,1).some(f=>f.geometry.type==='Polygon'&&inPolygon(p,f.geometry.coordinates))
+ }
  bikeRoughness(p:Location){
   if(this.index.at(p,[0,1,6]))return 0
   return this.index.at(p,[5])?1:this.index.at(p,[3])?.4:0
@@ -118,19 +147,26 @@ export class CityDetail{
   const x=850/88000,y=850/111195
   const fallback=features.flatMap(f=>{
    const g=f.geometry,polys=g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[]
-   return polys.filter(poly=>{if(!poly?.[0]?.length)return false;const b=bbox(poly);return b.minX<p.lng+x&&b.maxX>p.lng-x&&b.minY<p.lat+y&&b.maxY>p.lat-y&&!this.covers({lng:(b.minX+b.maxX)/2,lat:(b.minY+b.maxY)/2})}).map(poly=>({...f,geometry:{type:'Polygon',coordinates:poly}} as MapGeoJSONFeature))
+   return polys.filter(poly=>{if(!poly?.[0]?.length)return false;const b=bbox(poly);return b.minX<p.lng+x&&b.maxX>p.lng-x&&b.minY<p.lat+y&&b.maxY>p.lat-y&&!this.measuredBuilding({lng:(b.minX+b.maxX)/2,lat:(b.minY+b.maxY)/2})}).map(poly=>({...f,geometry:{type:'Polygon',coordinates:poly}} as MapGeoJSONFeature))
   })
   return [...this.completeBuildings(p,850),...fallback]
  }
 }
-export async function loadCityDetail(){
+async function readDetail(file:string){
  try{
-  const response=await fetch(new URL('city-detail.json.gz?v=west1',document.baseURI),{signal:AbortSignal.timeout(15000)})
+  const response=await fetch(new URL(file,document.baseURI),{signal:AbortSignal.timeout(15000)})
   if(!response.ok)throw Error('City detail '+response.status)
   const bytes=await response.arrayBuffer(),head=new Uint8Array(bytes,0,Math.min(2,bytes.byteLength))
   const decoded=head[0]===31&&head[1]===139?await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text():new TextDecoder().decode(bytes)
   const raw=JSON.parse(decoded) as Packed
   if(raw.version!==1||!raw.buildings.length||!raw.surfaces.length)throw Error('Invalid city detail')
-  return new CityDetail(raw)
+  return raw
  }catch(error){console.warn('Detailed Melbourne dataset unavailable · using map geometry',error);return undefined}
+}
+
+export async function loadCityDetail(){
+ const [core,extra]=await Promise.all([readDetail('city-detail.json.gz?v=west1'),readDetail('city-edges.json.gz')])
+ if(!core)return
+ const compatible=extra&&extra.origin.every((n,i)=>n===core.origin[i])
+ return new CityDetail(core,compatible?extra:undefined)
 }

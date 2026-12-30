@@ -30,6 +30,7 @@ void main(){
  float edge=smoothstep(.045,.26,max(dx,dy)/(dot(col,luma)+.4));
  vec3 halo=(x+y)*.25;
  col=mix(col,(dx>dy?y:x)*.5,edge*.28);
+ #ifndef LIGHTWEIGHT
  if(detailed){
  vec3 eye=viewAt(st);
  vec3 n=normalize(cross(dFdx(eye),dFdy(eye)));
@@ -61,6 +62,7 @@ void main(){
  halo=textureLod(imageHDR,st,2.).rgb*.6+textureLod(imageHDR,st,4.).rgb*.4;
  }
  col+=min(vec3(.25),max(halo-vec3(.78),vec3(0.))*.18);
+ #endif
  // Keep neutral concrete neutral, cooling shade and warming highlights.
  float light=dot(col,luma);
  col=mix(vec3(light),col,1.035)*mix(vec3(.975,1.,1.035),vec3(1.035,1.01,.97),smoothstep(.06,.94,light));
@@ -72,7 +74,8 @@ void main(){
 
 export class CityLight {
  private hdr=new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,depthTexture:new THREE.DepthTexture(1,1),generateMipmaps:true,minFilter:THREE.LinearMipmapLinearFilter})
- private mirror=new Reflector(new THREE.PlaneGeometry(),{textureWidth:512,textureHeight:288,multisample:0,clipBias:.0002})
+ private mirror?:Reflector
+ private makeMirror(){return new Reflector(new THREE.PlaneGeometry(),{textureWidth:512,textureHeight:288,multisample:0,clipBias:.0002})}
  private screen=new THREE.Scene()
  private ortho=new THREE.OrthographicCamera(-1,1,1,-1,0,2)
  private u={
@@ -92,7 +95,13 @@ export class CityLight {
  private lastCheck=-Infinity
  private near=false
  private detailed:boolean
- constructor(detailed:boolean){
+ constructor(detailed:boolean,lightweight=false){
+  if(lightweight){
+   this.hdr.texture.type=THREE.UnsignedByteType
+   this.hdr.depthTexture=null
+   this.u.sceneDepth.value=null
+   this.quad.material.defines={LIGHTWEIGHT:1}
+  }
   this.detailed=detailed
   this.u.detailed.value=detailed
   this.hdr.texture.generateMipmaps=detailed
@@ -104,11 +113,12 @@ export class CityLight {
   const scale=Math.min(1,Math.sqrt(2304000/(this.size.x*this.size.y)))
   const w=Math.max(1,Math.round(this.size.x*scale)),h=Math.max(1,Math.round(this.size.y*scale))
   this.hdr.setSize(w,h)
-  const river=world.river,mesh=world.waterMesh,m=this.mirror
+  const river=world.river,mesh=world.waterMesh
   const now=performance.now()
   if(this.detailed&&now-this.lastCheck>400){this.lastCheck=now;this.near=world.nearWater()}
   camera.updateMatrixWorld()
   if(mesh&&this.near&&camera.position.y>0){
+   const m=this.mirror??=this.makeMirror()
    m.position.y=-.13
    this.normal.set(-scene.matrix.elements[1],1,-scene.matrix.elements[9]).normalize()
    m.quaternion.setFromUnitVectors(m.up.set(0,0,1),this.normal)
@@ -134,7 +144,7 @@ export class CityLight {
   renderer.render(this.screen,this.ortho)
  }
  dispose(){
-  this.mirror.geometry.dispose();this.mirror.dispose();this.hdr.dispose()
+  this.mirror?.geometry.dispose();this.mirror?.dispose();this.hdr.dispose()
   this.quad.material.dispose();this.quad.geometry.dispose()
  }
 }

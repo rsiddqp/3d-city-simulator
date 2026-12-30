@@ -17,7 +17,8 @@ import { NavigationMap, bearing } from './navigation'
 import { categories,mergePlaces,nearbyPlaces,osmPlaces,loadBusinessSnapshot,type Place,type Category } from './places'
 import { getFootfall,nearestReading,crowdDensity,type Footfall } from './footfall'
 import { loadRoadProfile,nearestRoadReading,carDensity } from './road-profile'
-import { streetSegments,type StreetSegment } from './traffic'
+import type {StreetSegment} from './traffic'
+import {streamStreets} from './stream-streets'
 import { MAX_FORWARD,driveStep,clearChassis,kerbResponse,laneIndex,onDeck,isRoad,parkNear,stepDrive,exitPosition,type VehicleState } from './driving'
 import type {WorldData} from './drive-world'
 import {loadCityDetail,type CityDetail} from './city-detail'
@@ -302,9 +303,9 @@ function loadBuildings(){
  if(initial&&now-lastGeoQuery<500&&lastGeoQuery!==0)return
  lastGeoQuery=now;const anchor={...position};driveGeoAt=anchor;driveDataDirty=false
  const job=refreshGeography(anchor)
- if(initial){while(!job.next().done){}}else frameWork.schedule('geography',job)
+ frameWork.schedule('geography',job)
 }
-function* refreshGeography(anchor:Location):Generator<void,void,void>{
+function* refreshGeography(anchor:Location):Generator<void|Promise<void>,void,void>{
  try{
   const nextBuildings=map.querySourceFeatures('openmaptiles',{sourceLayer:'building'}).filter(f=>f.properties?.hide_3d!==true)
   if(!nextBuildings.length&&buildings.length)return
@@ -313,7 +314,7 @@ function* refreshGeography(anchor:Location):Generator<void,void,void>{
   const cells=new Map<string,Footprint[]>()
   for(let i=0;i<next.length;i++){
    const f=next[i];if(i%12===0)yield
-   if(Number(f.properties?.render_min_height)>2.5)continue
+   if(f.properties?.station_shell||Number(f.properties?.render_min_height)>2.5)continue
    const g=f.geometry,polys=g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[]
    for(const poly of polys){if(!poly[0]?.length)continue;const xs=poly[0].map(c=>c[0]),ys=poly[0].map(c=>c[1]),fp={poly,minX:Math.min(...xs),maxX:Math.max(...xs),minY:Math.min(...ys),maxY:Math.max(...ys)}
     for(let x=cell(fp.minX);x<=cell(fp.maxX);x++)for(let y=cell(fp.minY);y<=cell(fp.maxY);y++){const k=x+':'+y,arr=cells.get(k)||[];arr.push(fp);cells.set(k,arr)}
@@ -325,17 +326,19 @@ function* refreshGeography(anchor:Location):Generator<void,void,void>{
   const water=map.querySourceFeatures('openmaptiles',{sourceLayer:'water'}),nextWater=areaIndex(water,true),nextPiers=areaIndex(transport.filter(f=>f.properties?.class==='pier'))
   yield
   const parks=[...map.querySourceFeatures('openmaptiles',{sourceLayer:'park'}),...map.querySourceFeatures('openmaptiles',{sourceLayer:'landcover'}).filter(f=>['grass','wood'].includes(String(f.properties?.class)))]
-  const nextRoads=streetSegments(transport,anchor,700)
+  const nextRoads=yield* streamStreets(transport,anchor)
   yield
   if(distance(anchor,position)>240){driveDataDirty=true;driveGeoAt=undefined;return}
+  const incoming={buildings:next,transport,segments:nextRoads,detail:cityDetail,water,parks}
+  if(!avatar.nativeDriving&&!rendererFailed)yield* avatar.prepareDriving(incoming,anchor)
   const spawning=!worldData.transport.length
   buildings=next;footprintCells=cells;roads=nextRoads;roadCells=laneIndex(roads,true);waterAreas=nextWater;pierAreas=nextPiers
-  worldData={buildings,transport,segments:nextRoads,detail:cityDetail,water,parks}
+  worldData=incoming
   if(!avatar.nativeDriving)syncDecks(physicalWays(roads.filter(s=>s.bridge)),spawning)
   avatar.refreshDriving(worldData)
   if(!avatar.nativeDriving&&!rendererFailed)startDriveView()
   yield
-  avatar.setVehicle(car,driving,0,false);avatar.setTraffic(transport,blockAt,cityDetail,cameraHeading,nextRoads)
+  avatar.setVehicle(car,driving,0,false);avatar.setBike(bike);avatar.setTraffic(transport,blockAt,cityDetail,cameraHeading,nextRoads)
   yield
   navigation?.refresh(anchor);frontageCache.clear()
   yield
@@ -733,7 +736,7 @@ function toggleCar(){
   if(skating){skating=false;skate=undefined;releaseInputs();notice('On foot · G to summon a car');syncTransport();return}
   // Recompute a nearby legal lane placement every time, rather than forcing
   // the player to travel back to a previously parked vehicle.
-  const summoned=parkNear(position,roads,driveBlocked,cameraHeading,p=>avatar.occupiedForSummon(p))
+  const summoned=parkNear(position,roads,driveBlocked,cameraHeading,p=>avatar.occupiedForSummon(p),cityDetail)
   if(!summoned){mountSkateboard();notice('No suitable road nearby · skateboard equipped instead');return}
   car=summoned;driving=true;skating=false;skate=undefined;pendingSkate=false;wideView=false
   $('camera-btn').innerHTML='◉ <span>Close</span>'
@@ -839,7 +842,7 @@ function frame(now: number) {
     if(now-lastBuildings>1000){lastBuildings=now;loadBuildings()}
     if(now-lastHud>500){lastHud=now;updateTalk();updateHud();void refreshWiki();void refreshFootfall();updateWikiMarkers();updateEnvironment()}
   }
-  if(ready&&!overview)frameWork.run(Math.max(.9,Math.min(3.0,12-(performance.now()-now))))
+  if(ready&&!overview)frameWork.run(avatar.nativeDriving?Math.max(.9,Math.min(3.0,12-(performance.now()-now))):8)
   requestAnimationFrame(frame)
 }
 function setOverview(value: boolean) {
@@ -908,7 +911,7 @@ function installControls() {
   }
   for(const name of ['selectstart','contextmenu','dragstart'])$('app').addEventListener(name,protectGame,true)
   window.addEventListener('drive-renderer-lost',()=>{clearBike();rendererFailed=true;stopDriveView();$('drive-quality').hidden=true;follow();notice('Graphics reset · switched to map renderer')})
-  $('drive-quality').addEventListener('click',()=>{const mode=avatar?.cycleDriveQuality();if(mode)$('drive-quality').textContent='Quality: '+mode})
+  $('drive-quality').addEventListener('click',()=>{const mode=avatar?.cycleDriveQuality();if(mode)notice('Graphics · '+$('drive-quality').textContent)})
 
   const repair=()=>{if(driving&&car&&Math.abs(car.speed)<.35){car.damage=0;updateVehicleHud();notice('Vehicle repaired')}}
   $('repair-car').addEventListener('click',repair)

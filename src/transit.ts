@@ -82,19 +82,23 @@ function nearby(p:Location,roads:StreetSegment[]){
  return cells.get(cell(p.lng)*1000000+cell(p.lat))??[]
 }
 export function align(p:Location&{heading:number},roads:StreetSegment[],bus:boolean):Pose{
- let score=bus?10:9,point:Pose={...p,lift:0,mapped:false}
+ let score=bus?13:9,point:Pose={...p,lift:0,mapped:false}
  const h=p.heading*Math.PI/180
  for(const s of nearby(p,roads)){
   const collins=!bus&&s.profile?.crossing==='collins'
-  if(!collins&&s.kind!==(bus?'road':'rail')||bus&&s.width<5)continue
+  if(!collins&&s.kind!==(bus?'road':'rail')||bus&&s.width<4)continue
   const x=(p.lng-s.a.lng)*87837,y=(p.lat-s.a.lat)*111195
   const a=s.heading*Math.PI/180,match=Math.cos(a-h)
-  if(Math.abs(match)<.65||s.oneway&&match<0)continue
+  if(Math.abs(match)<(bus?.42:.65)||s.oneway&&match<0)continue
   const t=x*Math.sin(a)+y*Math.cos(a)
   const along=Math.min(s.length,Math.max(0,t))
-  if(Math.abs(t-along)>2)continue
+  if(Math.abs(t-along)>(bus?5:2))continue
   const offset=x*Math.cos(a)-y*Math.sin(a)
-  const lane=(match>0?-1:1)*(bus?Math.min(s.width*.25,3):1.75)
+  // Some official bus shapes use short service links and station bays.
+  // Only accept a narrow link when the timetable follows its centreline.
+  const narrow=bus&&s.width<5
+  if(narrow&&(Math.abs(offset)>1.9||Math.abs(t-along)>1.5||Math.abs(match)<.8))continue
+  const lane=narrow?0:(match>0?-1:1)*(bus?Math.min(s.width*.25,3):1.75)
   const target=bus?lane:collins?trackOffset+lane:0
   const cost=Math.abs(offset-target)+Math.abs(t-along)*2+5*(1-Math.abs(match))+
     (!bus&&!collins&&offset*match<0?1.3:0)
@@ -104,6 +108,34 @@ export function align(p:Location&{heading:number},roads:StreetSegment[],bus:bool
   point={...q,heading:s.heading+(match<0?180:0),lift:heightOn(s,q),mapped:true}
  }
  return point
+}
+// Only bridge short gaps between two mapped approaches of a junction.
+// GTFS distances are decimetres. Never infer a tram track this way.
+export function busPose(path:number[],along:number,roads:StreetSegment[],survey?:(p:Location)=>boolean){
+ const p=shapePoint(path,along)
+ if(!p)return
+ const here=align(p,roads,true)
+ if(here.mapped||!roads.length)return here
+ // At wide intersections a clipped vector tile can omit the centreline.
+ // Follow the scheduled trace only while the survey confirms the road.
+ if(survey?.(p))return {...p,lift:0,mapped:true}
+ for(const span of [30,60,90]){
+  const a=shapePoint(path,along-span),b=shapePoint(path,along+span)
+  if(!a||!b)break
+  const from=survey?.(a)?{...a,lift:0,mapped:true}:align(a,roads,true)
+  const to=survey?.(b)?{...b,lift:0,mapped:true}:align(b,roads,true)
+  if(!from.mapped||!to.mapped||Math.abs(from.lift-to.lift)>1.4||distance(from,to)>span*.2+3)continue
+  return {...p,lng:(from.lng+to.lng)/2,lat:(from.lat+to.lat)/2,lift:(from.lift+to.lift)/2,mapped:true}
+ }
+ return here
+}
+export function advanceBus(u:Pose,next:Pose,dt:number){
+ const amount=Math.min(1,16*dt/Math.max(.001,distance(u,next)))
+ u.lng+=(next.lng-u.lng)*amount;u.lat+=(next.lat-u.lat)*amount
+ u.lift+=(next.lift-u.lift)*amount
+ const angle=(next.heading-u.heading+900)%360-180
+ u.heading+=Math.max(-100*dt,Math.min(100*dt,angle))
+ u.mapped=next.mapped
 }
 export type Unit=Pose&{service:Service,along:number,speed:number,shift?:number}
 const half=(u:Unit)=>u.service.bus?6:10
@@ -236,6 +268,7 @@ export class Timetable{
  private tick=-Infinity
  private now=0
  private refresh=-Infinity
+ surveyedRoad?:(p:Location)=>boolean
  readonly feed:Feed
  constructor(feed:Feed){this.feed=feed}
  update(p:Location,roads:StreetSegment[],dt:number,playerHeight:number,obstacles:{p:Location,lift:number,car:boolean}[]=[]){
@@ -265,7 +298,9 @@ export class Timetable{
     for(let along=planned;along>=Math.max(s.times[0],planned-850);along-=30){
      const pt=shapePoint(s.path,along)
      if(!pt)break
-     const unit={...align(pt,roads,s.bus),service:s,along,speed:0}
+     const pose=s.bus?busPose(s.path,along,roads,this.surveyedRoad):align(pt,roads,false)
+     if(!pose)continue
+     const unit={...pose,service:s,along,speed:0}
      if(roads.length&&!unit.mapped)continue
      if(occupied(unit,this.units.values()))continue
      this.units.set(s.id,unit)
@@ -302,10 +337,12 @@ export class Timetable{
    u.along+=travel*10
    const pt=shapePoint(s.path,u.along)
    if(!pt){this.units.delete(id);continue}
-   const next=align(pt,roads,s.bus)
+   const next=s.bus?busPose(s.path,u.along,roads,this.surveyedRoad)!:align(pt,roads,false)
    if(roads.length&&!next.mapped){this.units.delete(id);continue}
    if(next.mapped){
-    Object.assign(u,next);u.shift=0
+    if(s.bus)advanceBus(u,next,dt)
+    else Object.assign(u,next)
+    u.shift=0
     continue
    }
    let shift=0

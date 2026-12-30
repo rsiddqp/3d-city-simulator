@@ -1,7 +1,7 @@
 import {glide} from './glide.ts'
 import {halfWidth,walkerDistance} from './evan-walker.ts'
 import { distance,move,inBounds,type Location } from './geo.ts'
-import { bearing,closestOnPath } from './navigation.ts'
+import { closestOnPath } from './navigation.ts'
 import type { StreetSegment } from './traffic.ts'
 
 export type VehicleState = {position:Location;heading:number;speed:number;steering:number;damage?:number;slip?:number;charge?:number;boost?:number;impact?:number;slide?:number;kerb?:number;onRoad?:boolean}
@@ -63,22 +63,45 @@ export function kerbResponse(car:VehicleState,onRoad:boolean,dt:number){
  // driver can turn back onto the street without reversing.
  if(!onRoad)car.speed*=Math.exp(-dt*.56)
 }
-export function parkNear(p:Location,roads:StreetSegment[],blocked:(p:Location)=>boolean,preferredHeading?:number,occupied:(p:Location)=>boolean=()=>false):VehicleState|undefined{
+// Sample the rendered tyre centres and body corners in the same local
+// metric frame. A deck has its own surface above the survey polygons.
+export function carFootprint(p:Location,heading:number,allowed:(q:Location)=>boolean){
+ if(!allowed(p))return false
+ const a=heading*Math.PI/180,x=Math.sin(a),y=Math.cos(a)
+ const scale=111195*Math.cos(p.lat*Math.PI/180)
+ for(const d of [-1.29,1.29,-2.075,2.075])for(const side of [-.9,.9]){
+  if(!allowed({lng:p.lng+(x*d+y*side)/scale,lat:p.lat+(y*d-x*side)/111195}))return false
+ }
+ return true
+}
+type Survey={road:(p:Location)=>boolean;sidewalk:(p:Location)=>boolean;covers:(p:Location)=>boolean}
+export function surveyedLane(p:Location,survey:Survey){
+ return survey.road(p)||(!survey.sidewalk(p)&&!survey.covers(p))
+}
+export function parkNear(p:Location,roads:StreetSegment[],blocked:(p:Location)=>boolean,preferredHeading?:number,occupied:(p:Location)=>boolean=()=>false,survey?:Survey):VehicleState|undefined{
  const candidates:{car:VehicleState;score:number}[]=[]
- for(const r of roads){
+ const local=roads.filter(r=>r.kind==='road'&&roadDistance(p,r)<110)
+ for(const r of local){
   if(r.kind!=='road'||r.width<5||r.length<6)continue
   const closest=closestOnPath(p,[[r.a.lng,r.a.lat],[r.b.lng,r.b.lat]])
-  if(!closest||closest.meters>65)continue
+  if(!closest||closest.meters>95)continue
   const along=clamp(distance(r.a,closest.point),3,r.length-3)
-  for(const h of (r.oneway?[r.heading]:[r.heading,(r.heading+180)%360]))for(const advance of [0,5,-5,12,-12]){
+  // On a divided street the left lane may be entirely occupied by a kerb
+  // extension. Prefer the other legal lane over straddling the painted line.
+  const offsets=[Math.min(3,r.width*.25),1.75,1.3,.25]
+  if(r.oneway)offsets.push(-1.75,-Math.min(3,r.width*.25))
+  for(const h of (r.oneway?[r.heading]:[r.heading,(r.heading+180)%360]))for(const advance of [0,5,-5,12,-12])for(const offset of offsets){
+   if(candidates.length&&closest.meters>candidates[0].score+24)break
    const center=move(r.a,r.heading,clamp(along+advance,3,r.length-3))
-   const position=move(center,h-90,Math.max(1.1,r.width*.28))
-   if(distance(position,p)>70||occupied(position)||!canFitCar(position,h,roads,blocked))continue
+   const position=move(center,h-90,offset)
+   if(distance(position,p)>100||occupied(position)||!canFitCar(position,h,local,blocked))continue
+   const clearLane=(q:Location)=>!blocked(q)&&(r.bridge?roadDistance(q,r)<=r.width/2:!survey||surveyedLane(q,survey))
+   if(!carFootprint(position,h,clearLane))continue
    let clear=0
-   for(let n=2;n<=24;n+=2){if(!canFitCar(move(position,h,n),h,roads,blocked))break;clear=n}
+   for(let n=2;n<=24;n+=2){const q=move(position,h,n);if(!canFitCar(q,h,local,blocked)||!carFootprint(q,h,clearLane))break;clear=n}
    if(clear<8)continue
    const turn=preferredHeading===undefined?0:Math.abs((h-preferredHeading+540)%360-180)/180
-   candidates.push({car:{position,heading:h,speed:0,steering:0},score:distance(position,p)+turn*6+(24-clear)*.6})
+   candidates.push({car:{position,heading:h,speed:0,steering:0},score:distance(position,p)+turn*6+(24-clear)*.6+Math.abs(Math.abs(offset)-r.width*.25)+(Math.abs(offset)<1?9:offset<0?1:0)})
   }
  }
  return candidates.sort((a,b)=>a.score-b.score)[0]?.car

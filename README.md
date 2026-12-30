@@ -146,3 +146,27 @@ The simulator uses an adapted [GTFS Schedule](https://opendata.transport.vic.gov
 Vehicles follow scheduled paths and align with nearby compatible rails or lanes where possible. Timings between stops, minimum dwell times, braking and boarding areas are approximations. The display uses the same weekday if the calendar expires. No live disruptions or individual passenger data are included. If the extract fails to load, local simulated trams remain available. Buses require the extract. Cyclists use the existing pedestrian path network. Road users estimate the player's velocity and closing distance and can brake or step aside. Sudden turns, narrow footways and map mismatches can still lead to collisions.
 
 The measured city layer now reaches latitude -37.797. Architectural details use surveyed footprint edges with illustrative columns, cladding, clocks and signs. Selected façades include the library, Melbourne Central, City Baths, RMIT, Town Hall and the university area. Interiors and exact shop elevations are outside this model.
+
+### Street and traffic checks
+
+Run `npm test` for the movement and geometry regressions. The compressed
+`tests/fixtures/car-lanes.json.gz` fixture contains nearby OpenFreeMap
+transportation segments for Swanston Street, the State Library, Southern Cross
+and Docklands (27 December 2026 tiles, © OpenStreetMap contributors, ODbL).
+The tests compare the wheel positions with the City of Melbourne road survey
+and check the first eight metres after summoning a car.
+
+Refresh the core survey with `python3 scripts/update-city-detail.py` and the
+peripheral survey with `python3 scripts/update-city-detail.py --extension`.
+The latter adds City of Melbourne 2023 building footprints, road segments
+with surface type and footpath records (CC BY) to the south and east. The
+terrain height grid still comes from the core survey. Missing outer survey
+records use OpenFreeMap geometry. Run `npm run publish:root` to rebuild the
+branch-source copy and prune obsolete generated bundles. Pages builds from
+source in CI.
+
+In a running 3D view, inspect `#app` for `data-streets="worker"` and
+`#drive-viewport` for the active preset, post-processing mode, frame time
+and frame rate. The compact graphics button displays A·L, A·M or A·H when
+automatic selection is enabled. Low uses an 8-bit colour pass with edge
+smoothing. Medium and High use HDR on supported hardware.

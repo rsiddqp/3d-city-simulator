@@ -39,7 +39,18 @@ def ring(raw,tol):
 def encoded(poly,tol):
     rings=[ring(r,tol) for r in poly];return [r for r in rings if r] if rings and rings[0] else []
 def main():
-    if len(sys.argv)>1:
+    extension='--extension' in sys.argv
+    if extension:
+        where="within(geo_point_2d, geom'POLYGON((144.933 -37.841,144.991 -37.841,144.991 -37.797,144.933 -37.797,144.933 -37.841))') AND NOT "+WHERE
+        def extra(name,fields):
+            if len(sys.argv)>2:
+                return json.loads((pathlib.Path(sys.argv[2])/(name+'.json')).read_text())
+            return download(name,fields,where)
+        buildings=extra('2023-building-footprints','geo_shape,structure_id,footprint_type,roof_type,footprint_max_elevation,footprint_min_elevation,structure_min_elevation,footprint_extrusion')
+        surfaces=extra('road-segments-with-surface-type','json_geometry,type,surfacematerial')
+        footpaths=extra('footpaths','geo_shape')
+        raw=''
+    elif len(sys.argv)>1:
         p=pathlib.Path(sys.argv[1])
         buildings=json.load(open(p/'2023-building-footprints-cbd.json'))
         surfaces=json.load(open(p/'road-segments-with-surface-type-cbd.json'))
@@ -108,6 +119,10 @@ def main():
     terrain=[round(z*10) for row in heights for z in row]
     out={'terrain':terrain,'version':1,'bounds':B,'origin':origin,'buildings':bs,'surfaces':ss,'signals':signals}
     dst=pathlib.Path(__file__).resolve().parents[1]/'public/city-detail.json.gz'
+    if extension:
+        dst=dst.with_name('city-edges.json.gz')
+        out.pop('terrain')
+        out['bounds']=(144.933,-37.841,144.991,-37.797)
     dst.write_bytes(gzip.compress(json.dumps(out,separators=(',',':')).encode(),compresslevel=9,mtime=0))
     print(f'{len(bs)} building parts, {len(ss)} street polygons, {len(signals)} signals, {dst.stat().st_size} bytes')
 if __name__=='__main__':main()

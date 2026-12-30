@@ -16,7 +16,7 @@ import * as THREE from 'three'
 import type {MapGeoJSONFeature} from 'maplibre-gl'
 import {distance,type Location} from './geo'
 import {streetSegments,type StreetSegment} from './traffic'
-import type {CityDetail} from './city-detail'
+import type {CityDetail,DetailedSurface} from './city-detail'
 import {frameWork} from './frame-work'
 import {DistrictLandmarks} from './district-landmarks'
 
@@ -295,6 +295,9 @@ export class DriveWorld{
  grid?:number[]
  readonly group=new THREE.Group()
  guards=new Guardrails()
+ // Retain already triangulated neighbouring survey blocks. Positions use a
+ // fixed origin and are rebased into the shared material batches on commit.
+ private pavingCache=new Map<DetailedSurface[],{walker:boolean,layers:Map<string,Batch>}>()
  private terrain=new THREE.Group()
  private anchor?:Location
  private lastBuild=0
@@ -376,6 +379,14 @@ export class DriveWorld{
  }
  hasWorld(){return this.terrain.children.length>0}
  needsRefresh(position:Location){return !this.anchor||distance(this.anchor,position)>150}
+ *prepare(data:WorldData,position:Location){
+  if(!data.buildings.length||!data.transport.length)return
+  this.grid=data.detail?.terrain
+  if(!this.anchor||distance(this.anchor,position)>150){
+   frameWork.cancel('terrain')
+   yield* this.build(data,{...position})
+  }
+ }
  receive(data:WorldData,position:Location,force=false){
   this.grid=data.detail?.terrain
   if(!data.buildings.length||!data.transport.length)return false
@@ -418,10 +429,10 @@ export class DriveWorld{
    if(structure===805197&&Number(f.properties.render_height)===30.8)continue // tapered entrance blade in DistrictLandmarks
    if(structure===805833&&Number(f.properties?.render_min_height)>=29.5)continue
    if(structure===810427&&Number(f.properties?.render_min_height)>=30)continue
-   const measured=!!f.properties?.measured,h=Math.max(measured?.35:3,Math.min(350,Number(f.properties?.render_height)||8)),base=structure===812676&&h===11.7?0:structure===805833&&Number(f.properties?.render_min_height)<=2.5?0:Math.max(structure===817439?6:0,Math.min(h-.1,Number(f.properties?.render_min_height)||0)),landmark=String(f.properties?.landmark||'')
+   const measured=!!f.properties?.measured,h=Math.max(measured?.35:3,Math.min(350,Number(f.properties?.render_height)||8)),base=Math.max(0,Math.min(h-.1,Number(f.properties?.render_min_height)||0)),landmark=String(f.properties?.landmark||'')
    // The station hall replaces the stacked hall and podium surfaces,
    // leaving the surveyed western offices and concourse edge intact.
-   if(structure===812676&&((base===0&&h===5)||(base===5&&h===8.3)||(base===8.3&&h===17.6)))continue
+   if(f.properties?.station_shell)continue
    for(const poly of polygons(f)){
     const rings=poly.map(r=>converted(r,position)).filter(r=>r.length>=3)
     if(!rings.length||(!measured&&!polyNear(rings[0],radius)))continue
@@ -601,25 +612,41 @@ export class DriveWorld{
    for(let i=start;i<uv.length;i+=2){uv[i]-=a.x/5;uv[i+1]-=a.z/5}
    for(const side of [-1,1])strip(batches.bluestone,a,c,.52,-.024,side*(width/2-.26),4)
   }
-  const walker=data.segments?.some(s=>s.walker)
-  if(data.detail)for(const s of data.detail.nearSurfaces(position,radius)){
-   yield
-   if(s.kind===7)continue
-   // The survey contains a second, flat set of mid-river paving fragments.
-   // Preserve the bank promenades and only remove enclosed deck remnants.
-   if(walker&&s.kind===1&&s.minX>144.9647&&s.maxX<144.9654&&s.poly[0].every(([lng,lat])=>{
-    const {t,d}=walkerDistance({lng,lat})
-    return t>.025&&t<.93&&d<28
-   }))continue
-   const rings=s.poly.map(r=>converted(r,position)).filter(r=>r.length>=3)
-   if(!rings.length)continue
-   const key=['road','sidewalk','curb','bluestone','median','grass','road'][s.kind]
-   const y=[-.092,-.035,-.020,-.040,-.026,-.043,-.088][s.kind]
-    const paved=s.kind===1||s.kind===3
-    const tint=paved?new THREE.Color(s.maxX<144.951?0xc3d2d7:s.maxY< -37.8196?0xefd2af:0xe1dfd7):white
-    const repeat=s.kind===1?2.5:4,uv=batches[key].uv,start=uv.length
-    polygonSurface(batches[key],rings,y,tint,repeat)
-    for(let i=start;i<uv.length;i+=2){uv[i]-=centre.x/repeat;uv[i+1]-=centre.z/repeat}
+  const walker=!!data.segments?.some(s=>s.walker)
+  const stretch=Math.cos(position.lat*Math.PI/180)/Math.cos(precinctOrigin.lat*Math.PI/180)
+  for(const chunk of data.detail?.surfaceChunks(position,radius)??[]){
+   let cached=this.pavingCache.get(chunk)
+   this.pavingCache.delete(chunk)
+   if(!cached||cached.walker!==walker){
+    const layers=new Map<string,Batch>()
+    for(const s of chunk){
+     yield
+     // Flat survey fragments would cover the sloping Evan Walker deck.
+     if(walker&&s.kind===1&&s.minX>144.9647&&s.maxX<144.9654&&s.poly[0].every(([lng,lat])=>{
+      const {t,d}=walkerDistance({lng,lat})
+      return t>.025&&t<.93&&d<28
+     }))continue
+     const rings=s.poly.map(r=>converted(r,precinctOrigin)).filter(r=>r.length>=3)
+     if(!rings.length)continue
+     const key=['road','sidewalk','curb','bluestone','median','grass','road'][s.kind]
+     const y=[-.092,-.035,-.020,-.040,-.026,-.043,-.088][s.kind]
+     const paved=s.kind===1||s.kind===3
+     const tint=paved?new THREE.Color(s.maxX<144.951?0xc3d2d7:s.maxY< -37.8196?0xefd2af:0xe1dfd7):white
+     const layer=layers.get(key)??batch()
+     polygonSurface(layer,rings,y,tint,s.kind===1?2.5:4)
+     layers.set(key,layer)
+    }
+    cached={walker,layers}
+   }
+   this.pavingCache.set(chunk,cached)
+   if(this.pavingCache.size>(this.compact?48:72))this.pavingCache.delete(this.pavingCache.keys().next().value!)
+   for(const [key,b] of cached.layers){
+    yield
+    const dest=batches[key],v=b.positions
+    for(let i=0;i<v.length;i+=3)dest.positions.push(centre.x+v[i]*stretch,v[i+1],centre.z+v[i+2])
+    for(const n of b.uv)dest.uv.push(n)
+    for(const n of b.colors)dest.colors.push(n)
+   }
   }
   // Keep Graham Street at street level beneath the elevated carriageway.
   const plazas=new THREE.Group()

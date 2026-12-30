@@ -1,9 +1,9 @@
 /** Cooperative main-thread jobs. Each generator yields after a small unit of
  * work; only spend the budget remaining after drawing the foreground. */
 export class FrameWork{
- private jobs=new Map<string,Generator<void,void,void>>()
+ private jobs=new Map<string,Generator<void|Promise<void>,void,void>>()
  private order:string[]=[]
- schedule(key:string,job:Generator<void,void,void>){
+ schedule(key:string,job:Generator<void|Promise<void>,void,void>){
   this.cancel(key);this.jobs.set(key,job);this.order.push(key)
  }
  has(key:string){return this.jobs.has(key)}
@@ -12,7 +12,15 @@ export class FrameWork{
   const start=clock()
   while(this.order.length&&clock()-start<budget){
    const key=this.order.shift()!,job=this.jobs.get(key)!
-   try{if(job.next().done)this.jobs.delete(key);else this.order.push(key)}
+   try{
+    const step=job.next()
+    if(step.done)this.jobs.delete(key)
+    else if(step.value){
+     step.value.then(()=>{if(this.jobs.get(key)===job)this.order.push(key)},error=>{
+      if(this.jobs.get(key)===job){this.cancel(key);console.warn('City job failed',error)}
+     })
+    }else this.order.push(key)
+   }
    catch(error){this.jobs.delete(key);console.warn('Deferred city work failed',key,error)}
   }
  }

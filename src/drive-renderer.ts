@@ -31,6 +31,7 @@ export class DriveRenderer {
  private highSun?:THREE.DirectionalLight
  private quality:'Auto'|Preset='Auto'
  private compact:boolean
+ private shadowInterval=50
  private lastShadow=0
  private lastPosition?:Location
  private skyDome:THREE.Mesh
@@ -68,7 +69,7 @@ export class DriveRenderer {
   this.observer=new ResizeObserver(()=>{this.needsResize=true});this.observer.observe(container)
   const sun=scene.children.find(o=>o instanceof THREE.DirectionalLight) as THREE.DirectionalLight
   if(sun){
-   if(this.renderer.extensions.has('EXT_color_buffer_float'))this.highSun=sun
+   this.highSun=sun
    sun.castShadow=true
    const size=compact?512:1024,r=compact?49:86
    sun.shadow.mapSize.set(size,size)
@@ -163,14 +164,24 @@ void main(){
  refresh(data:WorldData,p:Location){if(this.active)this.world.receive(data,p)}
  private applyPreset(){
   const preset=this.quality==='Auto'?this.autoQuality.preset:this.quality
-  const hdr=!!this.highSun&&preset!=='Low'
-  const detail=preset==='High'&&!this.compact
+  const hdr=!!this.highSun&&preset!=='Low'&&this.renderer.extensions.has('EXT_color_buffer_float')
+  const detail=hdr&&preset==='High'&&!this.compact
+  const button=document.getElementById('drive-quality')
+  if(button){
+   const label=this.quality==='Auto'?'Auto · '+preset:preset
+   button.textContent=label
+   button.setAttribute('aria-label','Graphics '+label+'. Cycle graphics quality')
+   button.dataset.level=this.quality==='Auto'?'A·'+preset[0]:preset
+  }
   this.container.dataset.preset=preset
   this.container.dataset.targetFps=String(this.autoQuality.target)
   this.container.dataset.hdr=String(hdr)
   this.world.river.weight.value=0;this.world.river.reflection.value=null
   this.effects?.dispose()
-  this.effects=hdr?new CityLight(detail):undefined
+  this.effects=this.highSun?new CityLight(detail,!hdr):undefined
+  this.container.dataset.post=hdr?'hdr':'lightweight'
+  this.shadowInterval=preset==='Low'?100:preset==='Medium'?50:16
+  this.lastPosition=undefined
   this.ratio=Math.min(renderScale(preset,this.compact),window.devicePixelRatio||1)
   this.needsResize=true
  }
@@ -237,7 +248,7 @@ void main(){
   // The floating origin changes with movement. While stationary, reuse
   // static shadows between updates instead of drawing the city twice.
   const now=performance.now()
-  if(!this.lastPosition||now-this.lastShadow>140||distance(this.lastPosition,p)>.08){
+  if(!this.lastPosition||now-this.lastShadow>250||now-this.lastShadow>=this.shadowInterval&&distance(this.lastPosition,p)>.08){
    this.lastShadow=now;this.lastPosition={...p};this.renderer.shadowMap.needsUpdate=true
   }
   if(this.effects&&this.highSun)this.effects.draw(this.renderer,this.scene,this.camera,this.world,this.highSun,this.environment)

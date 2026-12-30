@@ -1,5 +1,5 @@
 import {heightOn} from './elevation.ts'
-import {laneIndex,roadDistance} from './driving.ts'
+import {carFootprint,laneIndex,roadDistance} from './driving.ts'
 import {distance,move,type Location} from './geo.ts'
 import {bearing} from './navigation.ts'
 import type {ActorKind,StreetSegment} from './traffic.ts'
@@ -83,7 +83,9 @@ export class TrafficSimulation{
    this.routes.clear()
    this.actors=this.actors.filter(a=>a.kind!=='car'||a.leg.edge.segment.bridge||!environment.sidewalk?.(a.position)||environment.road?.(a.position))
   }
+  const unchanged=this.environment.signals===environment.signals&&this.environment.road===environment.road
   this.blocked=blocked;this.environment=environment;this.focusHeading=heading;this.playerCar=playerCar
+  if(unchanged&&this.origin&&distance(this.origin,p)<25&&this.edges.length===segments.length*2&&segments.every((s,i)=>s===this.edges[2*i].segment))return
   if(!segments.length)return
   if(this.origin&&distance(this.origin,p)>650){this.actors=[];this.initialized=false}
   this.origin={...p};this.graph.clear();this.junctions.clear();this.optionCache.clear();this.spawnPools={};this.poolAt=undefined
@@ -93,11 +95,25 @@ export class TrafficSimulation{
   for(const e of this.edges){const key=node(e.start),old=this.graph.get(key)||[];old.push(e);this.graph.set(key,old)}
   // Authoritative site inventory: merge split/parallel carriageways into one
   // physical junction and never make a signal simply because a road bends.
+  // Limit signal matching to nearby approach endpoints, including tile seams.
+  const approachesByCell=new Map<number,Edge[]>()
+  const grid=(v:number)=>Math.floor(v*3000)
+  for(const e of this.edges){
+   if(e.segment.kind!=='road'||e.segment.width<5||e.segment.length<=3)continue
+   const key=grid(e.end.lng)*1000000+grid(e.end.lat)
+   const cell=approachesByCell.get(key)??[]
+   cell.push(e);approachesByCell.set(key,cell)
+  }
   const sites=environment.signals??[]
   for(const site of sites){
    if(distance(site.position,p)>650)continue
    const approaches:Edge[]=[]
-   const candidates=this.edges.filter(e=>e.segment.kind==='road'&&e.segment.width>=5&&heightOn(e.segment,e.end)<.5&&Math.abs(e.end.lng-site.position.lng)<.00028&&Math.abs(e.end.lat-site.position.lat)<.00023&&distance(e.end,site.position)<24&&e.segment.length>3)
+   const local:Edge[]=[]
+   for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){
+    const bucket=approachesByCell.get((grid(site.position.lng)+i)*1000000+grid(site.position.lat)+j)
+    if(bucket)local.push(...bucket)
+   }
+   const candidates=local.filter(e=>e.segment.kind==='road'&&e.segment.width>=5&&heightOn(e.segment,e.end)<.5&&Math.abs(e.end.lng-site.position.lng)<.00028&&Math.abs(e.end.lat-site.position.lat)<.00023&&distance(e.end,site.position)<24&&e.segment.length>3)
    for(const e of candidates.sort((a,b)=>distance(a.end,site.position)-distance(b.end,site.position))){
     if(approaches.some(x=>Math.abs(delta(x.heading,e.heading))<38))continue
     approaches.push(e);if(approaches.length>=4)break
@@ -137,6 +153,16 @@ export class TrafficSimulation{
   if(env.road?.(p))return true
   return !env.sidewalk?.(p)&&!(env.road&&env.covers?.(p))
  }
+ private fitsCar(p:Location,h:number,e:Edge,next?:Edge){
+  if(!this.laneClear(p,e,next)||this.blocked(p))return false
+  const env=this.environment
+  if(!env.road&&!env.sidewalk)return true
+  return carFootprint(p,h,q=>{
+   if(e.segment.bridge&&roadDistance(q,e.segment)<=e.segment.width/2||
+      next?.segment.bridge&&roadDistance(q,next.segment)<=next.segment.width/2)return true
+   return !!env.road?.(q)||(!env.sidewalk?.(q)&&!(env.road&&env.covers?.(q)))
+  })
+ }
  private route(e:Edge,k:ActorKind,side:number):Leg|undefined{
   const key=e.segment.key+'|'+e.dir+':'+k+':'+(k==='pedestrian'&&e.segment.kind==='road'?side:0)
   if(this.routes.has(key))return this.routes.get(key)||undefined
@@ -151,7 +177,7 @@ export class TrafficSimulation{
   for(let i=0;i<=n;i++){
    const center=move(e.start,e.heading,inset+len*i/n)
    const nominal=k==='car'?lane(e,k,side):e.segment.kind==='path'?-.38:side*(e.segment.width/2+1.35)-.47
-   let offsets=k==='car'?[nominal,nominal+.65,nominal-.65,-.55,0]:e.segment.kind==='path'?[nominal,0,.5,-.5,1,-1,2,-2]:Array.from({length:35},(_,j)=>side*(1.5+j*.6))
+   let offsets=k==='car'?[nominal,nominal+.65,nominal-.65,-.55,0,-1.4,-2.1,.75]:e.segment.kind==='path'?[nominal,0,.5,-.5,1,-1,2,-2]:Array.from({length:35},(_,j)=>side*(1.5+j*.6))
    if(e.segment.bridge)offsets=[nominal]
    else if(k!=='car'&&!env.covers?.(center))offsets=[nominal,...offsets]
    const candidates=offsets.map(o=>({o,p:move(center,e.heading+90,o)})).filter(x=>!this.blocked(x.p)&&(k==='car'?this.laneClear(x.p,e):!env.road?.(x.p)||e.segment.kind==='path'&&e.segment.length<14))
@@ -160,10 +186,10 @@ export class TrafficSimulation{
    // the measured footway, and only infer an unobstructed edge if it is absent.
    const usable=actual.length?actual:candidates.filter(x=>Math.abs(x.o-nominal)<(k==='car'?2.5:e.segment.kind==='path'?2.1:4.0))
    usable.sort((a,b)=>(Math.abs(a.o-nominal)*.48+Math.abs(a.o-(previousOffset??nominal))*1.4)-(Math.abs(b.o-nominal)*.48+Math.abs(b.o-(previousOffset??nominal))*1.4))
-   const best=usable.find(x=>!points.length||[.25,.5,.75].every(t=>{
+   const best=usable.find(x=>(k!=='car'||this.fitsCar(x.p,e.heading,e))&&(!points.length||[.25,.5,.75].every(t=>{
     const q=lerp(points[points.length-1],x.p,t)
-    return !this.blocked(q)&&(k!=='car'||this.laneClear(q,e))
-   }))
+    return !this.blocked(q)&&(k!=='car'||this.fitsCar(q,e.heading,e))
+   })))
    if(!best){this.routes.set(key,null);return undefined}
    points.push(best.p);previousOffset=best.o
   }
@@ -199,7 +225,7 @@ export class TrafficSimulation{
    for(const side of sides){
     const following=this.route(n,a.kind,side);if(!following)continue
     const transition=connector(end,e,n,a.kind,side,following)
-    if(a.kind!=='tram'&&transition.points.some(x=>this.blocked(x)||a.kind==='car'&&!this.laneClear(x,e,n)))continue
+    if(a.kind!=='tram'&&transition.points.some((x,i)=>this.blocked(x)||a.kind==='car'&&!this.fitsCar(x,sample(transition,transition.lengths[i]).heading,e,n)))continue
     a.side=side;if(a.kind==='car'){(a.visited??=[e.segment.key]).push(n.segment.key);if(a.visited.length>24)a.visited.shift()}return transition
    }
   }
@@ -281,7 +307,7 @@ export class TrafficSimulation{
    if(only&&k!==only)continue
    const range=k==='pedestrian'?115:k==='car'?180:250
    const localTarget=k==='pedestrian'?this.limits[k]:k==='car'?Math.round(this.limits[k]*.59):Math.min(4,this.limits[k])
-   const count=this.actors.filter(a=>a.kind===k&&distance(a.position,p)<range).length
+   const count=this.actors.filter(a=>a.kind===k&&!a.retiring&&(a.stalled||0)<12&&distance(a.position,p)<range).length
    let need=Math.min(localTarget-count,Math.max(0,this.limits[k]*2-this.actors.filter(a=>a.kind===k).length))
    if(need<=0)continue
    const pool=this.spawnPools[k]??(this.spawnPools[k]=this.edges.filter(e=>allowed(e,k)&&e.segment.length>(k==='tram'?6:3)&&distance(p,lerp(e.start,e.end,.5))<range+e.segment.length/2)
@@ -296,6 +322,7 @@ export class TrafficSimulation{
     if(!l||l.length<1)continue
     const along=l.length*(.08+this.random()*.84),s=sample(l,along),dist=distance(p,s.point)
     if(dist>range||dist<(k==='pedestrian'?7:k==='tram'?25:13)||!initial&&!this.hiddenSpawn(p,s.point,k))continue
+    if(k==='car'&&!this.fitsCar(s.point,s.heading,e))continue
     if(this.blocked(s.point)||(this.playerCar&&distance(this.playerCar,s.point)<(k==='pedestrian'?2:8))||this.actors.some(a=>distance(a.position,s.point)<(k==='pedestrian'?(a.kind==='pedestrian'?1.5:1.4):a.kind==='pedestrian'?1.4:k==='tram'&&a.kind==='tram'?32:k==='tram'||a.kind==='tram'?8:7)))continue
     const cyclist=k==='pedestrian'&&this.counter%10===3&&l.length>5
     const cruise=cyclist?3.8:k==='tram'?6.5:k==='car'?6+this.random()*4.5:1.0+this.random()*.75
@@ -314,7 +341,7 @@ export class TrafficSimulation{
    for(const k of [kind]){
     const range=k==='pedestrian'?115:k==='car'?180:250
     const target=k==='pedestrian'?this.limits[k]:k==='car'?Math.round(this.limits[k]*.59):Math.min(4,this.limits[k])
-    const near=this.actors.filter(a=>a.kind===k&&distance(a.position,p)<range)
+    const near=this.actors.filter(a=>a.kind===k&&!a.retiring&&(a.stalled||0)<12&&distance(a.position,p)<range)
     let excess=Math.max(0,near.length-target)
     if(excess){const gone=new Set(near.filter(a=>this.hiddenSpawn(p,a.position,k)).sort((a,b)=>distance(b.position,p)-distance(a.position,p)).slice(0,Math.min(excess,2)).map(a=>a.id));this.actors=this.actors.filter(a=>!gone.has(a.id))}
    }
@@ -340,6 +367,13 @@ export class TrafficSimulation{
   const vehicles=this.actors.filter(a=>a.kind!=='pedestrian')
   const motion=new Map(vehicles.map(a=>[a.id,sample(a.leg,a.along).heading]))
   for(const a of this.actors){
+   // A newly streamed junction can reconnect a previously clipped road.
+   if(a.retiring&&a.stalled&&a.stalled>2&&a.dwell<=0){
+    const retry=this.choose(a)
+    if(retry){a.leg=retry;a.along=0;a.retiring=false;a.stalled=0}
+    else a.dwell=3
+   }
+   const priorHeading=a.heading,priorAlong=a.along
    const l=a.leg,remaining=l.length-a.along,vehicle=a.kind!=='pedestrian'
    let desired=a.retiring?0:a.cruise*(vehicle?1-this.rain*.19:1-this.rain*.08)
    if(vehicle){
@@ -417,7 +451,19 @@ export class TrafficSimulation{
     const shifted={lat:s.point.lat+a.offset.lat,lng:s.point.lng+a.offset.lng}
     if(!this.laneClear(shifted,a.leg.edge,a.leg.next)||this.blocked(shifted))a.offset={lat:0,lng:0}
    }
-   a.position={lat:s.point.lat+a.offset.lat,lng:s.point.lng+a.offset.lng};a.phase+=a.speed*dt*5;a.stalled=a.speed<.25?(a.stalled||0)+dt:0
+   let candidate={lat:s.point.lat+a.offset.lat,lng:s.point.lng+a.offset.lng}
+   if(a.kind==='car'&&!this.fitsCar(candidate,a.heading,a.leg.edge,a.leg.next)){
+    // Impacts and yaw lag must respect the same tyres as the planned path.
+    a.offset={lat:0,lng:0};a.impulse=0
+    if(this.fitsCar(s.point,s.heading,a.leg.edge,a.leg.next)){
+     candidate=s.point;a.heading=s.heading
+    }else{
+     a.leg=l;a.along=priorAlong;a.heading=priorHeading;a.speed=0
+     a.stalled=(a.stalled||0)+dt
+     continue
+    }
+   }
+   a.position=candidate;a.phase+=a.speed*dt*5;a.stalled=a.speed<.25?(a.stalled||0)+dt:0
   }
  }
  impact(previous:Location,next:Location,h:number,speed:number):TrafficImpact|undefined{
