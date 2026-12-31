@@ -89,7 +89,7 @@ export class DriveRenderer {
   this.renderer.domElement.className='drive-canvas'
   this.renderer.domElement.addEventListener('webglcontextlost',event=>{event.preventDefault();this.stop();onContextLoss()})
   this.renderer.domElement.addEventListener('webglcontextrestored',()=>{
-   this.lastPosition=undefined;this.needsResize=true
+   this.lastPosition=undefined;this.lastWidth=0;this.needsResize=true
    window.dispatchEvent(new Event('drive-renderer-restored'))
   })
   this.container.append(this.renderer.domElement)
@@ -201,12 +201,15 @@ void main(){
   if(!force&&!this.needsResize)return
   this.needsResize=false
   const width=Math.max(1,this.container.clientWidth),height=Math.max(1,this.container.clientHeight)
-  if(force||width!==this.lastWidth||height!==this.lastHeight){
+  const aspect=width/height
+  if(width!==this.lastWidth||height!==this.lastHeight||this.renderer.getPixelRatio()!==this.ratio){
    this.lastWidth=width;this.lastHeight=height
-   // Cap device pixel ratio for integrated GPUs and high-DPI phones.
-   if(!this.ratio)this.ratio=Math.min(window.devicePixelRatio||1,1.35)
-   this.renderer.setPixelRatio(this.ratio);this.renderer.setSize(width,height,false)
-   this.camera.aspect=width/height;this.camera.fov=this.camera.aspect<.75?65:57;this.camera.updateProjectionMatrix()
+   this.renderer.setDrawingBufferSize(width,height,this.ratio)
+  }
+  // Pixel density must never reset the lens. Only render() animates the FOV.
+  if(this.camera.aspect!==aspect){
+   this.camera.aspect=aspect
+   this.camera.updateProjectionMatrix()
   }
  }
  render(p:Location,heading:number,speed:number,wide:boolean,dt:number,blocked:(p:Location)=>boolean,rawDt=dt,driving=true){
