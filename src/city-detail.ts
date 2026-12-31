@@ -154,7 +154,7 @@ export class CityDetail{
 }
 async function readDetail(file:string){
  try{
-  const response=await fetch(new URL(file,document.baseURI),{signal:AbortSignal.timeout(15000)})
+  const response=await fetch(new URL(file,typeof document==='undefined'?new URL('..',self.location.href):document.baseURI),{signal:AbortSignal.timeout(15000)})
   if(!response.ok)throw Error('City detail '+response.status)
   const bytes=await response.arrayBuffer(),head=new Uint8Array(bytes,0,Math.min(2,bytes.byteLength))
   const decoded=head[0]===31&&head[1]===139?await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text():new TextDecoder().decode(bytes)

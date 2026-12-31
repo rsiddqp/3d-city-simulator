@@ -1,3 +1,5 @@
+import {plain,request} from './terrain-client'
+type Result={parts:{key:string,attrs:{name:string,array:Float32Array,size:number}[],box:THREE.Box3,sphere:THREE.Sphere}[],guards:Guardrails,shoreline:THREE.Vector2[][],roads:StreetSegment[]}
 import {perf,mark,begin,pilot,route,mapRender} from './perf.ts'
 import {fence} from './fence'
 import {RiverLight,streetMaterials} from './materials'
@@ -23,7 +25,7 @@ import {DistrictLandmarks} from './district-landmarks'
 
 export type WorldData = { buildings:MapGeoJSONFeature[];transport:MapGeoJSONFeature[];segments?:StreetSegment[];water:MapGeoJSONFeature[];parks:MapGeoJSONFeature[];detail?:CityDetail }
 const metres=111195
-export const local=(origin:Location,p:Location)=>new THREE.Vector3((p.lng-origin.lng)*metres*Math.cos(origin.lat*Math.PI/180),0,-(p.lat-origin.lat)*metres)
+export const local=(origin:Location,p:Location)=>new THREE.Vector3((p.lng-origin.lng)*88000,0,-(p.lat-origin.lat)*metres)
 const noise=(n:number)=>{const x=Math.sin(n*93.973)*43758.5453;return x-Math.floor(x)}
 type Batch={positions:number[];uv:number[];colors:number[]}
 const batch=():Batch=>({positions:[],uv:[],colors:[]})
@@ -34,15 +36,6 @@ function vertex(b:Batch,v:THREE.Vector3,u:number,w:number,color:THREE.Color){
 function quad(b:Batch,a:THREE.Vector3,c:THREE.Vector3,d:THREE.Vector3,e:THREE.Vector3,color=white,u=1,v=1){
  vertex(b,a,0,0,color);vertex(b,c,u,0,color);vertex(b,d,u,v,color)
  vertex(b,a,0,0,color);vertex(b,d,u,v,color);vertex(b,e,0,v,color)
-}
-function materialMesh(b:Batch,m:THREE.Material):THREE.Mesh|undefined{
- if(!b.positions.length)return
- const g=new THREE.BufferGeometry()
- g.setAttribute('position',new THREE.Float32BufferAttribute(b.positions,3))
- g.setAttribute('uv',new THREE.Float32BufferAttribute(b.uv,2))
- g.setAttribute('color',new THREE.Float32BufferAttribute(b.colors,3))
- g.computeVertexNormals();g.computeBoundingSphere()
- return new THREE.Mesh(g,m)
 }
 function texture(size:number,draw:(ctx:CanvasRenderingContext2D)=>void){
  const c=document.createElement('canvas');c.width=c.height=size
@@ -140,7 +133,7 @@ function strip(b:Batch,a:THREE.Vector3,c:THREE.Vector3,width:number,y:number,off
 type Joint={r:StreetSegment;start:boolean}
 const jointKey=(r:StreetSegment,p:Location)=>r.kind+':'+p.lng.toFixed(6)+','+p.lat.toFixed(6)
 function worldPoint(origin:Location,v:THREE.Vector3){
- return {lng:origin.lng+v.x/(metres*Math.cos(origin.lat*Math.PI/180)),lat:origin.lat-v.z/metres}
+ return {lng:origin.lng+v.x/(88000),lat:origin.lat-v.z/metres}
 }
 
 // Use the actual mapped line including short bends, never a straight shortcut
@@ -286,7 +279,7 @@ export class DriveWorld{
  waterMesh?:THREE.Mesh
  private shoreline:THREE.Vector2[][]=[]
  nearWater(){
-  const {x,z}=this.terrain.position
+  const {x,z}=this.waterOffset
   return this.shoreline.some(r=>r.some((p,i)=>{
    const q=r[(i+1)%r.length],dx=q.x-p.x,dz=q.y-p.y
    const t=Math.max(0,Math.min(1,-((p.x+x)*dx+(p.y+z)*dz)/(dx*dx+dz*dz||1)))
@@ -295,16 +288,12 @@ export class DriveWorld{
  }
  grid?:number[]
  readonly group=new THREE.Group()
- guards=new Guardrails()
+ private waterOffset=new THREE.Vector3()
  // Retain already triangulated neighbouring survey blocks. Positions use a
  // fixed origin and are rebased into the shared material batches on commit.
- private pavingCache=new Map<DetailedSurface[],{walker:boolean,layers:Map<string,Batch>}>()
+ private static pavingCache=new Map<DetailedSurface[],{walker:boolean,layers:Map<string,Batch>}>()
  private terrain=new THREE.Group()
- private anchor?:Location
- private lastBuild=0
  activeDecks:StreetSegment[]=[]
- private builtSpans=new Map<string,StreetSegment>()
- private requested?:Location
  private perimeter=fence()
  private landmarks=new DistrictLandmarks()
  private materials:Record<string,THREE.Material>
@@ -378,42 +367,111 @@ export class DriveWorld{
    m.roughness=.93-rain*.56;m.metalness=rain*.12
   }
  }
- hasWorld(){return this.terrain.children.length>0}
- needsRefresh(position:Location){return !this.anchor||distance(this.anchor,position)>150}
- *prepare(data:WorldData,position:Location){
+ private tiles=new Map<string,{group:THREE.Group,anchor:Location,result:Result}>()
+ private pending=false
+ private supplied?:WorldData
+ private ready?:{key:string,anchor:Location,result:Result}
+ private pool=new Map<string,THREE.BufferGeometry[]>()
+ private pooled=0
+ private materialKeys:string[]=[]
+ hasWorld(){return this.tiles.size>0}
+ *prepare(data:WorldData,p:Location){
   if(!data.buildings.length||!data.transport.length)return
-  this.grid=data.detail?.terrain
-  if(!this.anchor||distance(this.anchor,position)>150){
-   frameWork.cancel('terrain')
-   yield* this.build(data,{...position})
+  yield* this.supply(data)
+  // Warm the immediate neighbourhood while the overhead map is still visible.
+  for(let i=0;i<9;i++){
+   const next=this.pick(p,0,0)
+   if(!next)break
+   yield this.fetch(next)
+   this.commit(p)
+   yield new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()))
   }
  }
- receive(data:WorldData,position:Location,force=false){
+ private *supply(data:WorldData){
   this.grid=data.detail?.terrain
-  if(!data.buildings.length||!data.transport.length)return false
-  // A neighbouring tile can complete an approach without the player
-  // travelling far enough to trigger normal terrain streaming.
-  if(!force&&!this.needsRefresh(position)&&performance.now()-this.lastBuild<60000){
-   const changed=data.segments?.some(s=>{
-    if(!s.bridge||s.profile?.crossing&&this.builtSpans.has('deck/'+s.profile.crossing))return false
-    const old=this.builtSpans.get(s.key)
-    if(old&&[0,.5,1].every(t=>Math.abs(deckHeight(s,s.length*t)-deckHeight(old,old.length*t))<.03))return false
-    return segmentNear(local(position,s.a),local(position,s.b),260)
-   })
-   if(!changed)return true
-  }
-  if(!force&&this.requested&&distance(this.requested,position)<200&&frameWork.has('terrain'))return true
-  this.requested={...position}
-  const job=this.build(data,{...position})
-  // Initial entry or aerial relocation needs an immediately usable scene;
-  // normal driving streams geometry in small tasks while the previous world stays.
-  if(force||!this.anchor||distance(this.anchor,position)>490){frameWork.cancel('terrain');while(!job.next().done){}}
-  else frameWork.schedule('terrain',job)
+  const buildings=yield* plain(data.buildings.filter(f=>!f.properties?.measured))
+  const transport=yield* plain(data.transport.filter(f=>!data.segments||f.properties?.class==='pier'))
+  const parks=yield* plain(data.parks),water=yield* plain(data.water)
+  yield request<void>({kind:'data',world:{buildings,transport,parks,water,segments:data.segments}})
+  this.supplied=data
+  this.materialKeys=Object.keys(this.materials)
+ }
+ receive(data:WorldData,p:Location,_force=false){
+  if(this.supplied!==data)frameWork.schedule('sources',this.supply(data))
   return this.hasWorld()
  }
- private *build(data:WorldData,position:Location):Generator<void,void,void>{
-  const radius=this.compact?435:570
-  const batches=Object.fromEntries(Object.keys(this.materials).map(k=>[k,batch()])) as Record<string,Batch>
+ private pick(p:Location,heading:number,speed:number){
+  const x=(p.lng-145)*88000,z=-(p.lat+38)*111195,h=heading*Math.PI/180
+  const r=this.compact?440:550
+  let best=Infinity,next
+  for(let i=Math.round(x/192)-4;i<=Math.round(x/192)+4;i++)
+   for(let j=Math.round(z/192)-4;j<=Math.round(z/192)+4;j++){
+    const dx=i*192-x,dz=j*192-z,d=Math.hypot(dx,dz)
+    const forward=(dx*Math.sin(h)-dz*Math.cos(h))/(d||1)
+    const score=d-Math.max(0,forward)*Math.min(120,Math.abs(speed)*4)
+    if(score>r||score>=best)continue
+    const key=i+','+j
+    if(this.tiles.has(key))continue
+    best=score;next={key,anchor:{lng:145+i*192/88000,lat:-38-j*192/111195}}
+   }
+  return next
+ }
+ private async fetch(next:{key:string,anchor:Location}){
+  this.pending=true
+  try{
+   const result=await request<Result>({kind:'tile',anchor:next.anchor,keys:this.materialKeys})
+   this.ready={...next,result}
+  }finally{this.pending=false}
+ }
+ private commit(p:Location){
+  const item=this.ready
+  if(!item)return
+  this.ready=undefined
+  const {result,key,anchor}=item
+  if(distance(p,anchor)>730||this.tiles.has(key))return
+  const start=performance.now(),group=new THREE.Group()
+  for(const part of result.parts){
+   const count=part.attrs[0].array.length/3
+   const bucket=String(2**Math.ceil(Math.log2(count)))
+   const reused=this.pool.get(bucket)?.pop()
+   const g=reused??new THREE.BufferGeometry()
+   if(reused)this.pooled--
+   for(const {name,array,size} of part.attrs){
+    if(!reused)g.setAttribute(name,new THREE.BufferAttribute(new Float32Array(Number(bucket)*size),size).setUsage(THREE.DynamicDrawUsage))
+    const a=g.getAttribute(name) as THREE.BufferAttribute
+    a.array.set(array);a.clearUpdateRanges();a.addUpdateRange(0,array.length);a.needsUpdate=true
+   }
+   g.userData.bucket=bucket;g.setDrawRange(0,count)
+   g.boundingBox=new THREE.Box3().copy(part.box);g.boundingSphere=new THREE.Sphere().copy(part.sphere)
+   const mesh=new THREE.Mesh(g,this.materials[part.key])
+   mesh.name=part.key
+   mesh.castShadow=/^(old|modern|heritage|station|cathedral|roof|slate|zinc|terracotta|sandstone|federation)$/.test(part.key)
+   mesh.receiveShadow=part.key!=='water'&&part.key!=='wire'
+   group.add(mesh)
+  }
+  Object.setPrototypeOf(result.guards,Guardrails.prototype)
+  result.parts=[]
+  this.tiles.set(key,{group,anchor,result});this.terrain.add(group)
+  this.activeDecks=result.roads
+  mark('swap',start)
+ }
+ private evict(group:THREE.Group){
+  this.terrain.remove(group)
+  for(const o of group.children){
+   const g=(o as THREE.Mesh).geometry,k=g.userData.bucket
+   const list=this.pool.get(k)??[]
+   if(this.pooled<100&&list.length<12&&Number(k)<=32768){
+    list.push(g);this.pool.set(k,list);this.pooled++
+   }else g.dispose()
+  }
+ }
+ blocks(p:Location,height:number){
+  for(const t of this.tiles.values())if(t.result.guards.blocks(p,height))return true
+  return false
+ }
+ static *build(data:WorldData,position:Location,keys:string[]){
+  const radius=165
+  const batches=Object.fromEntries(keys.map(k=>[k,batch()])) as Record<string,Batch>
   const seen=new Set<string>(),walls=new WallCoverage()
   const centre=local(position,precinctOrigin)
   const ids=new Set<number>()
@@ -614,7 +672,7 @@ export class DriveWorld{
    for(const side of [-1,1])strip(batches.bluestone,a,c,.52,-.024,side*(width/2-.26),4)
   }
   const walker=!!data.segments?.some(s=>s.walker)
-  const stretch=Math.cos(position.lat*Math.PI/180)/Math.cos(precinctOrigin.lat*Math.PI/180)
+  const stretch=1
   for(const chunk of data.detail?.surfaceChunks(position,radius)??[]){
    let cached=this.pavingCache.get(chunk)
    this.pavingCache.delete(chunk)
@@ -640,7 +698,7 @@ export class DriveWorld{
     cached={walker,layers}
    }
    this.pavingCache.set(chunk,cached)
-   if(this.pavingCache.size>(this.compact?48:72))this.pavingCache.delete(this.pavingCache.keys().next().value!)
+   if(this.pavingCache.size>72)this.pavingCache.delete(this.pavingCache.keys().next().value!)
    for(const [key,b] of cached.layers){
     yield
     const dest=batches[key],v=b.positions
@@ -650,7 +708,7 @@ export class DriveWorld{
    }
   }
   // Keep Graham Street at street level beneath the elevated carriageway.
-  const plazas=new THREE.Group()
+
   // Batch by material rather than adding a draw call per ledge. Coordinates match the physics rectangles.
   for(const park of parks){
    const centre=local(position,park.location)
@@ -674,8 +732,7 @@ export class DriveWorld{
     }
    }
    for(const [key,b] of Object.entries(parts)){
-    const m=materialMesh(b,this.materials[key])
-    if(m){m.name=park.id;plazas.add(m)}
+    for(const n of ["positions","colors","uv"] as const)batches[key][n].push(...b[n])
    }
   }
   const roads=physicalWays(data.segments??streetSegments(data.transport,position,radius+100))
@@ -733,27 +790,32 @@ export class DriveWorld{
     strip(batches.paint,start,end,.115,-.012)
    }}
   }
-  // Build new static buffers first; swap atomically to avoid blank frames.
-  const next=new THREE.Group();next.add(plazas)
-  let committed=false
-  try{
-   for(const [key,b] of Object.entries(batches)){yield;const mesh=materialMesh(b,this.materials[key]);if(mesh){mesh.castShadow=['old','modern','heritage','station','cathedral','roof','slate','zinc','terracotta','sandstone','federation'].includes(key)
-    mesh.receiveShadow=key!=='water'&&key!=='wire';next.add(mesh)}}
-   if(next.children.length===1&&!plazas.children.length)return
-  const swap=performance.now()
-  this.group.remove(this.terrain);this.terrain.traverse(o=>{if(o instanceof THREE.Mesh)o.geometry.dispose()});this.terrain=next;this.group.add(next)
-  this.shoreline=shoreline;this.waterMesh=next.children.find(o=>o instanceof THREE.Mesh&&o.material===this.materials.water) as THREE.Mesh|undefined
-  this.guards=guards
-  this.activeDecks=roads.filter(r=>r.bridge)
-  this.builtSpans=new Map(this.activeDecks.map(r=>[r.key,r]))
-  this.anchor={...position};this.lastBuild=performance.now();this.requested=undefined;committed=true;mark('swap',swap)
-  }finally{if(!committed)next.traverse(o=>{if(o instanceof THREE.Mesh)o.geometry.dispose()})}
+  return {batches,shoreline,guards,roads:roads.filter(r=>r.bridge)}
  }
- update(position:Location){
+ update(position:Location,heading:number,speed:number){
+  const start=performance.now()
+  this.commit(position)
+  if(!this.pending&&this.supplied){
+   const next=this.pick(position,heading,speed)
+   if(next)void this.fetch(next).catch(e=>console.warn('Terrain tile failed',e))
+  }
+  this.waterMesh=undefined
+  let nearest=Infinity
+  for(const [key,t] of this.tiles){
+   const v=t.group.position
+   v.set((t.anchor.lng-position.lng)*88000,0,(position.lat-t.anchor.lat)*111195)
+   const d=v.length()
+   if(d>(this.compact?620:745)){this.evict(t.group);this.tiles.delete(key);continue}
+   if(d<nearest){
+    const water=t.group.getObjectByName('water') as THREE.Mesh|undefined
+    if(water){this.waterMesh=water;nearest=d;this.shoreline=t.result.shoreline;this.waterOffset=v}
+   }
+  }
+  mark('terrain',start)
   this.perimeter.update(position)
   this.landmarks.update(position)
   this.river.update(performance.now()*.001)
   const water=(this.materials.water as THREE.MeshStandardMaterial).map;if(water){const t=performance.now()*.000006;water.offset.set(t%1,(t*.67)%1)}
-  if(this.anchor){const v=local(position,this.anchor);this.terrain.position.set(v.x,0,v.z);this.ground.position.set(v.x,-.21,v.z)}
+  this.ground.position.set(0,-.21,0)
  }
 }

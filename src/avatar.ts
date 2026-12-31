@@ -193,7 +193,7 @@ export class AvatarLayer implements CustomLayerInterface {
   }
   stopDriving(){this.driveRenderer?.stop();this.facades.group.visible=true;this.urban.setDriving(false)}
   hitsRail(p:Location,height:number){
-    return !!this.driveRenderer?.enabled&&this.driveRenderer.world.guards.blocks(p,height)
+    return !!this.driveRenderer?.enabled&&this.driveRenderer.world.blocks(p,height)
   }
   get activeDecks(){return this.driveRenderer?.enabled?this.driveRenderer.world.activeDecks:undefined}
   get nativeDriving(){return !!this.driveRenderer?.enabled}

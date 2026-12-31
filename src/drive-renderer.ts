@@ -207,7 +207,7 @@ void main(){
  }
  render(p:Location,heading:number,speed:number,wide:boolean,dt:number,blocked:(p:Location)=>boolean,rawDt=dt,driving=true){
   if(!this.active)return
-  this.resize();this.world.update(p);this.updateRain(dt)
+  this.resize();this.world.update(p,heading,speed);this.updateRain(dt)
   const bike=this.bike
   const reduced=this.motion.matches
   const baseFov=bike?(this.camera.aspect<.8?90:72):driving?(this.camera.aspect<.75?65:57):(this.camera.aspect<.75?72:66)

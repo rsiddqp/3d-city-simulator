@@ -1,0 +1,54 @@
+import {DriveWorld,type WorldData} from './drive-world'
+import {loadCityDetail} from './city-detail'
+import {clip} from './tile'
+import * as THREE from 'three'
+const detail=loadCityDetail()
+let world:WorldData
+self.onmessage=async({data})=>{
+ const {id,kind,anchor}=data
+ try{
+  if(kind==='data'){world=data.world;return}
+  const survey=await detail
+  if(kind==='index'){
+   const buildings=survey?.mergeBuildings(data.features,anchor)??data.features
+   self.postMessage({id,buildings,cells:index(buildings)})
+   return
+  }
+  const job=DriveWorld.build({...world,detail:survey},anchor,data.keys)
+  let step=job.next()
+  while(!step.done)step=job.next()
+  const {batches,guards,roads,shoreline}=step.value
+  const parts=[],transfer:ArrayBuffer[]=[]
+  for(const [key,source] of Object.entries(batches)){
+   const b=clip(source)
+   if(!b.positions.length)continue
+   const g=new THREE.BufferGeometry()
+   g.setAttribute('position',new THREE.Float32BufferAttribute(b.positions,3))
+   g.setAttribute('color',new THREE.Float32BufferAttribute(b.colors,3))
+   g.setAttribute('uv',new THREE.Float32BufferAttribute(b.uv,2))
+   g.computeVertexNormals();g.computeBoundingBox();g.computeBoundingSphere()
+   const attrs=Object.entries(g.attributes).map(([name,a])=>{
+    transfer.push(a.array.buffer as ArrayBuffer)
+    return {name,array:a.array,size:a.itemSize}
+   })
+   parts.push({key,attrs,box:g.boundingBox,sphere:g.boundingSphere})
+  }
+  self.postMessage({id,parts,guards,roads,shoreline}, {transfer})
+ }catch(e){self.postMessage({id,error:String(e)})}
+}
+function index(features:WorldData['buildings']){
+ const cells=new Map(),cell=(n:number)=>Math.floor(n*1000)
+ for(const f of features){
+  if(f.properties?.station_shell||Number(f.properties?.render_min_height)>2.5)continue
+  const g=f.geometry,polys=g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[]
+  for(const poly of polys){
+   if(!poly[0]?.length)continue
+   const xs=poly[0].map(c=>c[0]),ys=poly[0].map(c=>c[1])
+   const fp={poly,minX:Math.min(...xs),maxX:Math.max(...xs),minY:Math.min(...ys),maxY:Math.max(...ys)}
+   for(let x=cell(fp.minX);x<=cell(fp.maxX);x++)for(let y=cell(fp.minY);y<=cell(fp.maxY);y++){
+    const k=x+':'+y,arr=cells.get(k)||[];arr.push(fp);cells.set(k,arr)
+   }
+  }
+ }
+ return cells
+}

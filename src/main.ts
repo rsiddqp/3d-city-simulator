@@ -1,3 +1,4 @@
+import {plain,request} from './terrain-client'
 import {perf,mark,begin,pilot,route,mapRender} from './perf.ts'
 import {locationLabel} from './navigation'
 import {physicalWays} from './western-crossings'
@@ -313,22 +314,19 @@ function* refreshGeography(anchor:Location):Generator<void|Promise<void>,void,vo
   const nextBuildings=map.querySourceFeatures('openmaptiles',{sourceLayer:'building'}).filter(f=>f.properties?.hide_3d!==true)
   if(!nextBuildings.length&&buildings.length)return
   yield
-  const next=cityDetail?cityDetail.mergeBuildings(nextBuildings,anchor):nextBuildings
-  const cells=new Map<string,Footprint[]>()
-  for(let i=0;i<next.length;i++){
-   const f=next[i];if(i%12===0)yield
-   if(f.properties?.station_shell||Number(f.properties?.render_min_height)>2.5)continue
-   const g=f.geometry,polys=g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[]
-   for(const poly of polys){if(!poly[0]?.length)continue;const xs=poly[0].map(c=>c[0]),ys=poly[0].map(c=>c[1]),fp={poly,minX:Math.min(...xs),maxX:Math.max(...xs),minY:Math.min(...ys),maxY:Math.max(...ys)}
-    for(let x=cell(fp.minX);x<=cell(fp.maxX);x++)for(let y=cell(fp.minY);y<=cell(fp.maxY);y++){const k=x+':'+y,arr=cells.get(k)||[];arr.push(fp);cells.set(k,arr)}
-   }
-  }
+  let indexed!:{buildings:typeof nextBuildings,cells:typeof footprintCells}
+  const features=yield* plain(nextBuildings)
+  yield request<typeof indexed>({kind:'index',features,anchor}).then(value=>{indexed=value})
+  const {buildings:next,cells}=indexed
+  if(distance(anchor,position)>240){driveGeoAt=undefined;return}
   yield
   const transport=map.querySourceFeatures('openmaptiles',{sourceLayer:'transportation'});if(!transport.length)return
   yield
   const water=map.querySourceFeatures('openmaptiles',{sourceLayer:'water'}),nextWater=areaIndex(water,true),nextPiers=areaIndex(transport.filter(f=>f.properties?.class==='pier'))
   yield
-  const parks=[...map.querySourceFeatures('openmaptiles',{sourceLayer:'park'}),...map.querySourceFeatures('openmaptiles',{sourceLayer:'landcover'}).filter(f=>['grass','wood'].includes(String(f.properties?.class)))]
+  const park=map.querySourceFeatures('openmaptiles',{sourceLayer:'park'})
+  yield
+  const parks=[...park,...map.querySourceFeatures('openmaptiles',{sourceLayer:'landcover'}).filter(f=>['grass','wood'].includes(String(f.properties?.class)))]
   const nextRoads=yield* streamStreets(transport,anchor)
   yield
   if(distance(anchor,position)>240){driveDataDirty=true;driveGeoAt=undefined;return}
