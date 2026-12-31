@@ -44,7 +44,7 @@ const demos:Record<string,[number,number,number]>={
  mackenzie:[144.96727645,-37.80712,0],
  flinders:[144.96769,-37.81726,217],federation:[144.96825,-37.818084,70],
  swanston:[144.96427,-37.81021,32],trams:[144.96421,-37.81070,354],
- station:[144.954246,-37.818922,292],
+ collins:[144.95344,-37.81928,250],station:[144.954246,-37.818922,292],
  batman:[144.953030,-37.819463,249.8],southerncross:[144.952782,-37.817217,250.2],
  edge:[144.93436,-37.815,270],spencer:[144.948702,-37.813835,249.7],latrobe:[144.95417,-37.81227,70],library:[144.96417,-37.81010,66],
  stadium:[144.94572,-37.81712,56],arts:[144.96769,-37.81887,168],
@@ -240,10 +240,10 @@ const follow = () => {
   )
   map.jumpTo(camera)
 }
-// Load at least ~620 m across the shorter viewport dimension so the
+// Load at least ~1200 m across the shorter viewport dimension so the
 // approach and the next tile are available together, even in portrait.
 function roadZoom(){
- return Math.max(14,Math.min(16.35,Math.log2(Math.min(innerWidth,innerHeight)*99)))
+ return Math.max(14,Math.min(16.35,Math.log2(Math.min(innerWidth,innerHeight)*51)))
 }
 function streetFloor(p:Location,heading:number,carMode:boolean){
  return sampleSurface(decks,p,surface.height,carMode,heading)
@@ -386,7 +386,7 @@ function* refreshGeography(anchor:Location):Generator<void|Promise<void>,void,vo
   const spawning=!worldData.transport.length
   buildings=next;footprintCells=cells;roads=nextRoads;roadCells=laneIndex(roads,true);waterAreas=nextWater;pierAreas=nextPiers
   worldData=incoming
-  if(!avatar.nativeDriving)syncDecks(physicalWays(roads.filter(s=>s.bridge)),spawning)
+  if(!avatar.nativeDriving)syncDecks(physicalWays(roads.filter(s=>s.bridge),true),spawning)
   avatar.refreshDriving(worldData)
   yield
   avatar.setVehicle(car,driving,0,false);avatar.setBike(bike);avatar.setTraffic(transport,blockAt,cityDetail,cameraHeading,nextRoads)

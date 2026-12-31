@@ -24,6 +24,7 @@ import {frameWork} from './frame-work'
 import {DistrictLandmarks} from './district-landmarks'
 
 export type WorldData = { buildings:MapGeoJSONFeature[];transport:MapGeoJSONFeature[];segments?:StreetSegment[];water:MapGeoJSONFeature[];parks:MapGeoJSONFeature[];detail?:CityDetail }
+const transportMaterials=new Set(['road','sidewalk','curb','path','rail','cycle','shared','pier','bluestone','median'])
 const metres=111195
 export const local=(origin:Location,p:Location)=>new THREE.Vector3((p.lng-origin.lng)*88000,0,-(p.lat-origin.lat)*metres)
 const noise=(n:number)=>{const x=Math.sin(n*93.973)*43758.5453;return x-Math.floor(x)}
@@ -370,6 +371,7 @@ export class DriveWorld{
   }
  }
  private tiles=new Map<string,{group:THREE.Group,anchor:Location,result:Result}>()
+ private dirty=new Set<string>()
  private generation=0
  private pending=false
  private supplied?:WorldData
@@ -383,8 +385,8 @@ export class DriveWorld{
   frameWork.cancel('sources')
   this.ready=undefined
   this.generation++
-  for(const [key,t] of this.tiles)if(distance(t.anchor,p)>720){this.evict(t.group);this.tiles.delete(key)}
-  yield* this.supply(data)
+  for(const [key,t] of this.tiles)if(distance(t.anchor,p)>720){this.evict(t.group);this.tiles.delete(key);this.dirty.delete(key)}
+  yield* this.supply(data,p)
   // Warm the immediate neighbourhood while the overhead map is still visible.
   for(let i=0;i<9;i++){
    const next=this.pick(p,0,0)
@@ -394,19 +396,24 @@ export class DriveWorld{
    yield new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()))
   }
  }
- private *supply(data:WorldData){
+ private *supply(data:WorldData,p:Location){
   this.grid=data.detail?.terrain
   const buildings=yield* plain(data.buildings.filter(f=>!f.properties?.measured))
   const transport=yield* plain(data.transport.filter(f=>!data.segments||f.properties?.class==='pier'))
   const parks=yield* plain(data.parks),water=yield* plain(data.water)
-  yield request<void>({kind:'data',world:{buildings,transport,parks,water,segments:data.segments}})
-  this.generation++
-  if(data.segments)this.activeDecks=physicalWays(data.segments.filter(r=>r.bridge))
+  yield request<{dirty:Set<string>,decks:StreetSegment[]}>({
+   kind:'data',anchor:p,world:{buildings,transport,parks,water,segments:data.segments}
+  }).then(({dirty,decks})=>{
+   this.generation++
+   this.ready=undefined
+   for(const key of dirty)if(this.tiles.has(key))this.dirty.add(key)
+   this.activeDecks=decks
+  })
   this.supplied=data
   this.materialKeys=Object.keys(this.materials)
  }
  receive(data:WorldData,p:Location,_force=false){
-  if(this.supplied!==data)frameWork.schedule('sources',this.supply(data))
+  if(this.supplied!==data)frameWork.schedule('sources',this.supply(data,p))
   return this.hasWorld()
  }
  private pick(p:Location,heading:number,speed:number){
@@ -420,7 +427,7 @@ export class DriveWorld{
     const score=d-Math.max(0,forward)*Math.min(120,Math.abs(speed)*4)
     if(score>r||score>=best)continue
     const key=i+','+j
-    if(this.tiles.has(key))continue
+    if(this.tiles.has(key)&&!this.dirty.has(key))continue
     best=score;next={key,anchor:{lng:145+i*192/88000,lat:-38-j*192/111195}}
    }
   return next
@@ -438,7 +445,9 @@ export class DriveWorld{
   if(!item)return
   this.ready=undefined
   const {result,key,anchor}=item
-  if(distance(p,anchor)>730||this.tiles.has(key))return
+  if(distance(p,anchor)>730)return
+  const previous=this.tiles.get(key)
+  if(previous&&!this.dirty.has(key))return
   const start=performance.now(),group=new THREE.Group()
   for(const part of result.parts){
    const count=part.count
@@ -464,6 +473,8 @@ export class DriveWorld{
   Object.setPrototypeOf(result.guards,Guardrails.prototype)
   result.parts=[]
   this.tiles.set(key,{group,anchor,result});this.terrain.add(group)
+  this.dirty.delete(key)
+  if(previous)this.evict(previous.group)
   if(!this.activeDecks.length)this.activeDecks=result.roads
   mark('swap',start)
  }
@@ -479,6 +490,19 @@ export class DriveWorld{
   this.ordered.length=0
   for(const t of this.tiles.values())this.ordered.push(t.group)
   this.ordered.sort((a,b)=>a.position.lengthSq()-b.position.lengthSq())
+  // Reserve the visible transport surface before spending the remainder on scenery.
+  // Never cut a deck in half when one material uses up the remaining budget.
+  for(const group of this.ordered){
+   for(const o of group.children){
+    o.visible=false
+    if(group.position.lengthSq()>(range+136)**2||!transportMaterials.has(o.name))continue
+    const g=(o as THREE.Mesh).geometry
+    const s=this.sphere.copy(g.boundingSphere!)
+    s.center.add(group.position)
+    o.visible=true
+    if(this.frustum.intersectsSphere(s)){calls--;triangles-=g.drawRange.count/3}
+   }
+  }
   for(const group of this.ordered){
    const d=group.position.length()
    const old=group.userData.lod??0
@@ -486,8 +510,7 @@ export class DriveWorld{
    group.userData.lod=lod
    for(const o of group.children){
     const mesh=o as THREE.Mesh,key=o.name,g=mesh.geometry
-    o.visible=false
-    if(d>range+136)continue
+    if(transportMaterials.has(key)||d>range+136)continue
     if(key==='mass'?lod!==1:key==='outline'?lod!==2:lod&&/^(modern|old|storey|roof|trim|lettering|wire|paint)$/.test(key))continue
     const s=this.sphere.copy(g.boundingSphere!)
     s.center.add(group.position)
@@ -789,7 +812,7 @@ export class DriveWorld{
     for(const n of ["positions","colors","uv"] as const)batches[key][n].push(...b[n])
    }
   }
-  const roads=physicalWays(data.segments??streetSegments(data.transport,position,radius+100))
+  const roads=physicalWays(data.segments??streetSegments(data.transport,position,radius+100),true)
   const guards=new Guardrails()
   const joints=bridgeJoints(roads)
   const inLane=laneIndex(roads,'decks')
@@ -859,7 +882,7 @@ export class DriveWorld{
    const v=t.group.position
    v.set((t.anchor.lng-position.lng)*88000,0,(position.lat-t.anchor.lat)*111195)
    const d=v.length()
-   if(d>(this.compact?620:745)){this.evict(t.group);this.tiles.delete(key);continue}
+   if(d>(this.compact?620:745)){this.evict(t.group);this.tiles.delete(key);this.dirty.delete(key);continue}
    if(d<nearest){
     const water=t.group.getObjectByName('water') as THREE.Mesh|undefined
     if(water){this.waterMesh=water;nearest=d;this.shoreline=t.result.shoreline;this.waterOffset=v}

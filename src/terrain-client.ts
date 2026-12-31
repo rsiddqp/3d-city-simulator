@@ -14,7 +14,7 @@ export function request<T>(message:object){
  }
  return new Promise<T>((resolve,reject)=>{
   worker!.postMessage({...message,id:++id})
-  if('kind' in message&&(message.kind==='data'||message.kind==='chunk'))resolve(undefined as T)
+  if('kind' in message&&message.kind==='chunk')resolve(undefined as T)
   else pending.set(id,{resolve,reject})
  })
 }

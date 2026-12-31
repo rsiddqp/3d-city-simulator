@@ -38,13 +38,16 @@ export function alignWesternCrossings(spans:StreetSegment[]){
 
 // One slab and one pair of edge rails. Internal OSM way boundaries are
 // neither fall edges nor obstacles, including at the tram platforms.
-export function physicalWays(ways:StreetSegment[]){
+export function physicalWays(ways:StreetSegment[],includeSurveyed=false){
  const built=new Set<Crossing>(),out:StreetSegment[]=[]
  for(const s of ways){
   const id=s.profile?.crossing
-  if(!id){out.push(s);continue}
-  if(built.has(id))continue
-  built.add(id)
+  if(id)built.add(id)
+  else out.push(s)
+ }
+ // These complete axes are bundled, even when the map has loaded only one bank.
+ if(includeSurveyed){built.add('collins');built.add('bourke')}
+ for(const id of built){
   const {a,b,length,heading}=crossings[id]
   const road=id==='collins'
   out.push({key:'deck/'+id,a,b,length,heading,bridge:true,kind:road?'road':'path',

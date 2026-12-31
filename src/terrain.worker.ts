@@ -1,3 +1,4 @@
+import {refreshRoads} from './road-stream'
 import {DriveWorld,type WorldData} from './drive-world'
 import {loadCityDetail} from './city-detail'
 import {clip} from './tile'
@@ -13,7 +14,12 @@ self.onmessage=async({data})=>{
    features.push(...data.features)
    return
   }
-  if(kind==='data'){world=data.world;return}
+  if(kind==='data'){
+   const {segments,dirty,decks}=refreshRoads(world?.segments??[],data.world.segments??[],anchor)
+   world={...data.world,segments}
+   self.postMessage({id,dirty,decks})
+   return
+  }
   const survey=await detail
   if(kind==='index'){
    if(data.empty)features=[]
