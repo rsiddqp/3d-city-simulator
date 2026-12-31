@@ -21,7 +21,8 @@ export class TyreTrail{
   }
   this.mesh.visible=!!car&&(!!marking||this.mesh.count>0)
   if(!car||!this.mesh.visible)return
-  this.anchor??=car.position
+  // The interpolated render pose is mutated in place. Keep the first contact fixed.
+  this.anchor??={lng:car.position.lng,lat:car.position.lat}
   const x=(car.position.lng-this.anchor.lng)*111195*Math.cos(this.anchor.lat*Math.PI/180)
   const z=(this.anchor.lat-car.position.lat)*111195
   this.mesh.position.set(-x,0,-z)
