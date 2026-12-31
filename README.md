@@ -34,7 +34,7 @@ In the GitHub repository, go to **Settings → Pages → Build and deployment �
 - "Live" means information retrieved from the public source when exploring, not live video, verified opening hours or real-time physical changes.
 - Early prototype: stylised extrusions rather than photogrammetry; collision checks loaded building footprints and simulated road users in the current release, but not water or every obstacle. Aerial relocation may rely on incomplete footprints until relevant tiles load.
 - Map and live Wiki APIs require internet access and can fail or be rate limited. The app uses an offline starter list for the Wiki panel; it does not ship offline map tiles.
-- No secrets, paid APIs, analytics, dedicated backend or database. Public service availability/terms can change.
+- No secrets, paid APIs, dedicated backend or database. Public service availability/terms can change.
 
 ## Street navigation upgrade
 - The wide third-person camera is now the default; press C or use View to switch to a closer position.
@@ -99,7 +99,7 @@ Try `?start=latrobe`, `?start=library`, `?start=stadium`, `?start=docklands`, `?
 - City pedestrian sensor counts update approximately every 15 minutes; the browser checks every five minutes or after movement. Staleness is determined from each local reading, not from the last network request. Known duplicate sensor IDs 67, 68 and 69 are excluded. Crowd density and neighborhood distribution use nearby recent counts, not individual people tracking.
 - The browser calculates Melbourne's local date/time (Australia/Melbourne, including DST) and approximate solar elevation/azimuth, so dusk, night, sunrise and seasonal daylight occur naturally. Street lights, headlights and building windows illuminate at night. [Open-Meteo](https://open-meteo.com/) model-based current weather is checked every five minutes: clouds, rain, wet roads, fog and lighting respond to fresh observations; adverse weather reduces simulated driving speed. Stale weather stops controlling precipitation. Weather data is licensed CC BY 4.0; the free API is intended for noncommercial use.
 - The Activity panel lists recent readings, observation age, source links, weather and event retrieval timestamp, plus a manual refresh. Browser checks run while the page is open and resume on focus/network recovery. The hourly GitHub Actions deployment refreshes a selected subset of published What's On listings even when no player is online; a failed refresh leaves the previous successful deployment accessible. GitHub schedules may be delayed or disabled after repository inactivity; Pages must use the Actions deployment for unattended event updates. Event dates are not verified live attendance, opening times or cancellations.
-- Trams and signal phases remain simulations: actual tram positions require the Victorian transport authenticated feed and Google Maps does not offer a public feed of individual cars or people. Geometry, vehicle motion, people and weather effects remain illustrative, not a full-fidelity digital twin. No backend, secret, paid service or analytics has been added.
+- Trams and signal phases remain simulations: actual tram positions require the Victorian transport authenticated feed and Google Maps does not offer a public feed of individual cars or people. Geometry, vehicle motion, people and weather effects remain illustrative, not a full-fidelity digital twin. No backend, secret or paid service has been added.
 
 
 ## Smoother city and western districts
@@ -170,3 +170,8 @@ In a running 3D view, inspect `#app` for `data-streets="worker"` and
 and frame rate. The compact graphics button displays A·L, A·M or A·H when
 automatic selection is enabled. Low uses an 8-bit colour pass with edge
 smoothing. Medium and High use HDR on supported hardware.
+
+
+## Google Analytics
+
+The hosted simulator loads GA4 (G-657QTB400B) after opt-in. Help lets players change their choice. Development and perf=1 sessions are excluded. The initial configuration sends a page view. Custom events include simulator_ready, transport_change (travel_mode), view_change (view_mode), camera_change (camera_mode), guide_open (guide_tab), place_tracking (action), map_relocate and simulator_reset. Register the parameters as event-scoped custom dimensions to break down GA4 reports. Custom events exclude coordinates, place names, chat and search terms.

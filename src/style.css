@@ -237,3 +237,8 @@
 @media (prefers-reduced-motion:reduce){
  #app *,#app *::before,#app *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 }
+
+#analytics-choice{position:fixed;z-index:1000;top:50%;left:50%;transform:translate(-50%,-50%);width:min(350px,92vw);padding:16px;background:#111c20;border:1px solid var(--line);border-radius:16px;box-shadow:0 6px 30px #0005}
+#analytics-choice p{margin:0 0 12px;line-height:1.5}
+#analytics-choice div{display:flex;gap:10px}
+#analytics-choice button{flex:1;border:1px solid var(--mint);color:var(--mint);padding:10px;border-radius:10px}

@@ -1,3 +1,4 @@
+import {installAnalytics,track} from './analytics'
 import {MotionClock} from './motion'
 import {plain,request} from './terrain-client'
 import {perf,mark,begin,pilot,route,mapRender} from './perf.ts'
@@ -404,11 +405,13 @@ function* refreshGeography(anchor:Location):Generator<void|Promise<void>,void,vo
 function trackPlace(place:Landmark){
   const mapped=allPlaces.find(p=>p.id===place.id||p.title===place.title&&distance(p.location,place.location)<75)||place
   target=target?.id===mapped.id?undefined:mapped;lastCandidateUpdate=0
+  track('place_tracking',{action:target?'start':'stop'})
   if(target){guideCollapsed=true;setTab('places',false)}
   lastObstacles=0;updateWikiMarkers();updateHud();renderWiki(true);renderPlaces(true);updateWorldSigns()
 }
 function setTab(tab:typeof activeTab,open=true){
   lastObstacles=lastCandidateUpdate=0
+  if(open)track('guide_open',{guide_tab:tab})
   activeTab=tab
   if(open)guideCollapsed=false
   $('panel-title').textContent=tab==='places'?'Nearby places':tab==='wiki'?'Nearby stories':'City activity'
@@ -736,6 +739,7 @@ function stopDriveView(){
   avatar.stopDriving();dataOnlyMap(false);$('app').classList.remove('native-driving');dataCenter=undefined
 }
 function syncTransport(){
+  track('transport_change',{travel_mode:bike?'bike':driving?'car':skating?'skateboard':'walk'})
   walkSpeed=0;avatar.setSkateboard(skating);applyFloor()
   avatar.update(position,playerHeading,false,false,0,cameraHeading);avatar.setVehicle(car,driving,0,false)
   avatar.setBike(bike);startDriveView();updateVehicleHud();follow();updateHud();lastCandidateUpdate=0
@@ -920,6 +924,7 @@ function frame(now: number) {
 }
 function setOverview(value: boolean) {
   if(!ready)return
+  if(value!==overview)track('view_change',{view_mode:value?'map':'street'})
   overview=value;if(value){frameWork.cancel('geography');frameWork.cancel('terrain')}if(value&&avatar.nativeDriving)stopDriveView();stopMotion();pendingSkate=false;updateVehicleHud();$('pins-btn').hidden=value;$('world-signs').hidden=value||!$<HTMLInputElement>('show-pointers').checked;$('interact-place').hidden=true;releaseInputs();$('map-tip').hidden=!value;$('minimap-btn').hidden=value
   setStreetDetail(map,!value);avatar.setWorldDetail(!value);map.setLayoutProperty('city-places','visibility',value?'visible':'none');updatePlaceMap()
   $('camera-btn').hidden=value||!!bike
@@ -933,6 +938,7 @@ function setOverview(value: boolean) {
   }
 }
 function reset() {
+  track('simulator_reset')
   clearBike()
   frameWork.cancel('geography');frameWork.cancel('terrain');stopDriveView();walkSpeed=0;walkDirection=START_HEADING;surface=ground;decks=[];position={...START};walked=0;driven=0;skated=0;driving=false;skating=false;skate=undefined;pendingSkate=false;car=undefined;cameraHeading=START_HEADING;playerHeading=START_HEADING;trail=[{...START}];target=undefined;releaseInputs()
   if(overview)setOverview(false)
@@ -973,7 +979,7 @@ async function talk(){
  if(/^https:\/\//.test(tip.url)){link.href=tip.url;link.textContent=tip.source+' ↗';link.hidden=false}
  chatTimer=window.setTimeout(dismissChat,10500)
 }
-function switchCamera(){wideView=!wideView;$('camera-btn').innerHTML=wideView?'◉ <span>Wide</span>':'◉ <span>Close</span>';notice(wideView?'Wide camera':'Close camera');follow()}
+function switchCamera(){wideView=!wideView;track('camera_change',{camera_mode:wideView?'wide':'close'});$('camera-btn').innerHTML=wideView?'◉ <span>Wide</span>':'◉ <span>Close</span>';notice(wideView?'Wide camera':'Close camera');follow()}
 function installControls() {
   const touchScreen=matchMedia('(any-pointer:coarse), (max-width:850px)')
   const protectGame=(event:Event)=>{
@@ -1049,10 +1055,10 @@ function installControls() {
   $('minimap-btn').addEventListener('click',()=>setOverview(true))
   $('camera-btn').addEventListener('click',switchCamera)
   $('car-btn').addEventListener('click',toggleCar)
-  $('clear-guide').addEventListener('click',()=>{target=undefined;updateWikiMarkers();updateHud();renderWiki(true);renderPlaces(true)})
+  $('clear-guide').addEventListener('click',()=>{if(target)track('place_tracking',{action:'stop'});target=undefined;updateWikiMarkers();updateHud();renderWiki(true);renderPlaces(true)})
   $('reset-btn').addEventListener('click',reset)
   $('refresh-wiki').addEventListener('click',()=>void refreshWiki(true))
-  $('toggle-wiki').addEventListener('click',()=>{guideCollapsed=!guideCollapsed;setTab(activeTab,false)})
+  $('toggle-wiki').addEventListener('click',()=>{guideCollapsed=!guideCollapsed;setTab(activeTab,!guideCollapsed)})
   for(const tab of ['places','wiki','activity'] as const)$(tab+'-tab').addEventListener('click',()=>setTab(tab))
   $('activity-pill').addEventListener('click',()=>setTab('activity'))
   $('live-city-btn').addEventListener('click',()=>{setTab('activity');renderActivity()})
@@ -1069,6 +1075,7 @@ function installControls() {
   $('retry-btn').addEventListener('click',()=>location.reload())
 }
 async function initialize() {
+  installAnalytics()
   installControls()
   const detail=loadCityDetail()
   let style:string|maplibregl.StyleSpecification='https://tiles.openfreemap.org/styles/liberty'
@@ -1115,7 +1122,7 @@ async function initialize() {
       paint:{'text-color':'#eff7ec','text-halo-color':'#244b43','text-halo-width':2}})
     avatar=new AvatarLayer(position);map.addLayer(avatar);avatar.update(position,playerHeading,false,false,0)
     navigation=new NavigationMap(map,$<HTMLCanvasElement>('mini-map'))
-    ready=true;status('City ready','ready');$('camera-btn').innerHTML='◉ <span>Wide</span>';setTab('places',false)
+    ready=true;track('simulator_ready');status('City ready','ready');$('camera-btn').innerHTML='◉ <span>Wide</span>';setTab('places',false)
     void loadBusinessSnapshot().then(data=>{businessPlaces=data;refreshPlaces();if(!avatar.nativeDriving)avatar.setStorefronts(allPlaces,cityDetail?cityDetail.nearBuildings(position,140):buildings);renderPlaces(true);updateWorldSigns();if(overview)updatePlaceMap()})
     updateEnvironment(true);refreshFeeds(true)
     // Refresh independently of the game loop, including map and help screens.
@@ -1133,6 +1140,7 @@ async function initialize() {
     if(hit){const place=allPlaces.find(p=>p.id===hit.properties?.id);if(place){showPlace(place);return}}
     const candidate={lng:event.lngLat.lng,lat:event.lngLat.lat}
     if(blockAt(candidate)){notice('Choose a street or open space');return}
+    track('map_relocate')
     clearBike();activeWiki?.abort();frameWork.cancel('geography');frameWork.cancel('terrain');relocating=true;worldData={buildings:[],transport:[],water:[],parks:[]};driveGeoAt=undefined;lastGeoQuery=0;driveDataDirty=true;walkSpeed=0;driving=false;skating=false;skate=undefined;pendingSkate=false;car=undefined;avatar.setSkateboard(false);stopDriveView();surface=ground;decks=[];position=candidate;selectedPlace=undefined;footAt=undefined;trail=[{...position}];wikiAt=undefined;lastWiki=0
     map.jumpTo({center:point(),zoom:roadZoom(),pitch:0,bearing:0});setOverview(false);avatar.update(position,playerHeading,false,false,0);avatar.setVehicle(car,false,0,false);follow();updateHud();void refreshWiki(true)
   })
