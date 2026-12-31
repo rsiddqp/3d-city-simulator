@@ -1,3 +1,4 @@
+import {perf,mark,begin,pilot,route,mapRender} from './perf.ts'
 import {fence} from './fence'
 import {RiverLight,streetMaterials} from './materials'
 import {quay} from './riverfront'
@@ -739,12 +740,13 @@ export class DriveWorld{
    for(const [key,b] of Object.entries(batches)){yield;const mesh=materialMesh(b,this.materials[key]);if(mesh){mesh.castShadow=['old','modern','heritage','station','cathedral','roof','slate','zinc','terracotta','sandstone','federation'].includes(key)
     mesh.receiveShadow=key!=='water'&&key!=='wire';next.add(mesh)}}
    if(next.children.length===1&&!plazas.children.length)return
+  const swap=performance.now()
   this.group.remove(this.terrain);this.terrain.traverse(o=>{if(o instanceof THREE.Mesh)o.geometry.dispose()});this.terrain=next;this.group.add(next)
   this.shoreline=shoreline;this.waterMesh=next.children.find(o=>o instanceof THREE.Mesh&&o.material===this.materials.water) as THREE.Mesh|undefined
   this.guards=guards
   this.activeDecks=roads.filter(r=>r.bridge)
   this.builtSpans=new Map(this.activeDecks.map(r=>[r.key,r]))
-  this.anchor={...position};this.lastBuild=performance.now();this.requested=undefined;committed=true
+  this.anchor={...position};this.lastBuild=performance.now();this.requested=undefined;committed=true;mark('swap',swap)
   }finally{if(!committed)next.traverse(o=>{if(o instanceof THREE.Mesh)o.geometry.dispose()})}
  }
  update(position:Location){

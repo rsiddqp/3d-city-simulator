@@ -1,3 +1,4 @@
+import {perf,mark,begin,pilot,route,mapRender} from './perf.ts'
 /** Cooperative main-thread jobs. Each generator yields after a small unit of
  * work; only spend the budget remaining after drawing the foreground. */
 export class FrameWork{
@@ -13,7 +14,7 @@ export class FrameWork{
   while(this.order.length&&clock()-start<budget){
    const key=this.order.shift()!,job=this.jobs.get(key)!
    try{
-    const step=job.next()
+    const t=perf?performance.now():0,step=job.next();if(perf)mark(key,t)
     if(step.done)this.jobs.delete(key)
     else if(step.value){
      step.value.then(()=>{if(this.jobs.get(key)===job)this.order.push(key)},error=>{

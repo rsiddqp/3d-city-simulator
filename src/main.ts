@@ -1,3 +1,4 @@
+import {perf,mark,begin,pilot,route,mapRender} from './perf.ts'
 import {locationLabel} from './navigation'
 import {physicalWays} from './western-crossings'
 import {slope,along} from './relief'
@@ -748,6 +749,7 @@ function toggleCar(){
   syncTransport()
 }
 function frame(now: number) {
+  begin(now)
   const rawDt=Math.max(0,(now-lastFrame)/1000),dt=Math.min(0.16,rawDt);lastFrame=now
   if(ready && !overview && !$<HTMLDialogElement>('help').open) {
     const turn=(pressed.has('e')?1:0)-(pressed.has('q')?1:0)
@@ -758,7 +760,14 @@ function frame(now: number) {
     const r=((pressed.has('d')?1:0)-(pressed.has('a')?1:0))||(driving?steeringAxis(thumb.right):0)
     const running=pressed.has('shift')||(!driving&&travel.fast)
     let moved=false
-    if(bike){
+    if(avatar.nativeDriving&&(pilot==='bike'||pilot==='car')){
+      const pose=route(dt,pilot==='bike'?10:32)
+      position=pose.position;cameraHeading=playerHeading=pose.heading
+      if(pilot==='bike'){if(!bike)toggleBike();Object.assign(bike!,pose);avatar.setBike(bike)}
+      else{driving=true;car={...pose,steering:0};avatar.setVehicle(car,true,dt,false)}
+      follow();avatar.update(position,playerHeading,false,false,dt,cameraHeading)
+      avatar.drawDriving(cameraHeading,pose.speed,false,dt,blockAt,rawDt,driving)
+    }else if(bike){
       const roughness=surface.deck?0:cityDetail?.bikeRoughness(position)??0
       const pad=dial.read()
       const input={power:pressed.has('w')?1:pad.power,steer:r||pad.steer,brake:pressed.has('s')||pressed.has(' ')?1:pad.brake}
@@ -842,7 +851,7 @@ function frame(now: number) {
     }
     if(now-lastSignUpdate>65){lastSignUpdate=now;updateWorldSigns(now)}
     if(now-lastBuildings>1000){lastBuildings=now;loadBuildings()}
-    if(now-lastHud>500){lastHud=now;updateTalk();updateHud();void refreshWiki();void refreshFootfall();updateWikiMarkers();updateEnvironment()}
+    if(now-lastHud>500){const hud=performance.now();lastHud=now;updateTalk();updateHud();void refreshWiki();void refreshFootfall();updateWikiMarkers();updateEnvironment();mark('HUD',hud)}
   }
   if(ready&&!overview)frameWork.run(avatar.nativeDriving?Math.max(.9,Math.min(3.0,12-(performance.now()-now))):8)
   requestAnimationFrame(frame)
@@ -1021,6 +1030,7 @@ async function initialize() {
       attributionControl:{compact:true,customAttribution:'<a href="https://data.melbourne.vic.gov.au/explore/dataset/trees-with-species-and-dimensions-urban-forest/information/" target="_blank" rel="noopener">City of Melbourne open data (CC BY)</a>'},antialias:true
     })
   } catch (err) { fatal('This browser could not initialize WebGL. Try a hardware-accelerated browser.');console.error(err);return }
+  if(perf)map.on('render',()=>{if(ready&&avatar.nativeDriving)mapRender()})
   map.on('styleimagemissing',event=>{if(!event.id||map.hasImage(event.id))return;const size=16,data=new Uint8Array(size*size*4);for(let y=0;y<size;y++)for(let x=0;x<size;x++){if(Math.hypot(x-7.5,y-7.5)<5){const i=(y*size+x)*4;data[i]=150;data[i+1]=195;data[i+2]=182;data[i+3]=255}}try{map.addImage(event.id,{width:size,height:size,data})}catch{}})
   const timeout=window.setTimeout(()=>{if(!ready)fatal('Map tiles are taking too long to load. Check your connection and try again.')},30000)
   map.on('error', event=>{

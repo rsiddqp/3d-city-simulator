@@ -1,3 +1,4 @@
+import {perf,mark,begin,pilot,route,mapRender} from './perf.ts'
 import type {VehicleState} from './driving'
 import {CityLight} from './city-light'
 import {slope,along} from './relief'
@@ -218,7 +219,7 @@ void main(){
    const ms=Math.min(500,rawDt*1000);this.smoothFrame=this.smoothFrame*.95+ms*.05
    this.frameSamples.push(ms);if(this.frameSamples.length>120)this.frameSamples.shift()
    if(this.autoQuality.update(ms)&&this.quality==='Auto'){
-    this.applyPreset();this.resize(true)
+    mark('quality');this.applyPreset();this.resize(true)
    }
   }
   if(bike){
@@ -249,11 +250,13 @@ void main(){
   // static shadows between updates instead of drawing the city twice.
   const now=performance.now()
   if(!this.lastPosition||now-this.lastShadow>250||now-this.lastShadow>=this.shadowInterval&&distance(this.lastPosition,p)>.08){
-   this.lastShadow=now;this.lastPosition={...p};this.renderer.shadowMap.needsUpdate=true
+   this.lastShadow=now;this.lastPosition={...p};this.renderer.shadowMap.needsUpdate=true;mark('shadow')
   }
+  const drawStart=perf?performance.now():0
   if(this.effects&&this.highSun)this.effects.draw(this.renderer,this.scene,this.camera,this.world,this.highSun,this.environment)
   else this.renderer.render(this.scene,this.camera)
   this.scene.matrixAutoUpdate=true
+  if(perf)mark('render',drawStart)
   this.scene.updateMatrix()
   if(bike){
    this.cockpit??=new Handlebars()
