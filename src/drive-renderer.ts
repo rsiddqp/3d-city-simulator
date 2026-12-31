@@ -1,4 +1,4 @@
-import {perf,mark,begin,pilot,route,mapRender} from './perf.ts'
+import {perf,mark} from './perf.ts'
 import type {VehicleState} from './driving'
 import {CityLight} from './city-light'
 import {slope,along} from './relief'
@@ -88,6 +88,10 @@ export class DriveRenderer {
   this.renderer.domElement.setAttribute('aria-hidden','true')
   this.renderer.domElement.className='drive-canvas'
   this.renderer.domElement.addEventListener('webglcontextlost',event=>{event.preventDefault();this.stop();onContextLoss()})
+  this.renderer.domElement.addEventListener('webglcontextrestored',()=>{
+   this.lastPosition=undefined;this.needsResize=true
+   window.dispatchEvent(new Event('drive-renderer-restored'))
+  })
   this.container.append(this.renderer.domElement)
   this.world=new DriveWorld(compact)
   this.applyPreset()
@@ -126,6 +130,7 @@ void main(){
   if(!this.world.receive(data,p,!this.world.hasWorld())&&!this.world.hasWorld())return false
   this.active=true;this.container.hidden=false;this.world.group.visible=true;this.skyDome.visible=true
   this.scene.background=this.sky;this.scene.fog=this.fog;this.drops.visible=this.environment.rain>.035;this.state=chaseState(heading,wide,0,driving)
+  this.renderer.compile(this.scene,this.camera)
   this.resize(true);if(this.camera.aspect<.75){this.state.distance*=1.27;this.state.height*=1.15;this.state.lookAhead+=1.1}return true
  }
  stop(){
@@ -135,7 +140,7 @@ void main(){
   this.environment=env
   const d=env.daylight,night=1-d,cloud=env.cloud
   this.sky.set(0x26364e).lerp(new THREE.Color(0xb8cfe0),d).lerp(new THREE.Color(0xdca883),env.twilight*.36).lerp(new THREE.Color(0x8e9ba4),cloud*d*.33)
-  this.fog.color.copy(this.sky);this.fog.density=.0035+env.fog*.014+env.rain*.0028
+  this.fog.color.copy(this.sky);this.fog.density=(this.compact?.005:.004)+env.fog*.014+env.rain*.0028
   this.renderer.setClearColor(this.sky,1)
   const uniforms=(this.skyDome.material as THREE.ShaderMaterial).uniforms
   uniforms.top.value.set(0x101c33).lerp(new THREE.Color(0x84b3d9),d).lerp(new THREE.Color(0x748090),cloud*d*.45)
@@ -165,8 +170,8 @@ void main(){
  refresh(data:WorldData,p:Location){if(this.active)this.world.receive(data,p)}
  private applyPreset(){
   const preset=this.quality==='Auto'?this.autoQuality.preset:this.quality
-  const hdr=!!this.highSun&&preset!=='Low'&&this.renderer.extensions.has('EXT_color_buffer_float')
-  const detail=hdr&&preset==='High'&&!this.compact
+  const hdr=!!this.highSun&&!this.compact&&this.renderer.capabilities.maxTextureSize>=4096&&this.renderer.extensions.has('EXT_color_buffer_float')&&this.renderer.extensions.has('OES_texture_float_linear')
+  const detail=hdr&&this.renderer.capabilities.maxTextures>=16
   const button=document.getElementById('drive-quality')
   if(button){
    const label=this.quality==='Auto'?'Auto · '+preset:preset
@@ -178,12 +183,11 @@ void main(){
   this.container.dataset.targetFps=String(this.autoQuality.target)
   this.container.dataset.hdr=String(hdr)
   this.world.river.weight.value=0;this.world.river.reflection.value=null
-  this.effects?.dispose()
-  this.effects=this.highSun?new CityLight(detail,!hdr):undefined
+  this.effects??=this.highSun?new CityLight(detail,!hdr):undefined
   this.container.dataset.post=hdr?'hdr':'lightweight'
-  this.shadowInterval=preset==='Low'?100:preset==='Medium'?50:16
+  this.shadowInterval=preset==='Low'?160:preset==='Medium'?90:50
   this.lastPosition=undefined
-  this.ratio=Math.min(renderScale(preset,this.compact),window.devicePixelRatio||1)
+  this.ratio=Math.min(this.quality==='Auto'?this.autoQuality.scale*(this.compact?.84:1):renderScale(preset,this.compact),window.devicePixelRatio||1)
   this.needsResize=true
  }
  cycleQuality(){
@@ -219,7 +223,7 @@ void main(){
    const ms=Math.min(500,rawDt*1000);this.smoothFrame=this.smoothFrame*.95+ms*.05
    this.frameSamples.push(ms);if(this.frameSamples.length>120)this.frameSamples.shift()
    if(this.autoQuality.update(ms)&&this.quality==='Auto'){
-    mark('quality');this.applyPreset();this.resize(true)
+    const start=performance.now();this.applyPreset();this.resize(true);mark('quality',start)
    }
   }
   if(bike){
@@ -238,6 +242,7 @@ void main(){
    this.camera.up.set(0,1,0)
    this.chase(p,heading,wide,speed,driving,dt,blocked)
   }
+  this.world.limit(this.camera,this.quality==='Auto'?this.autoQuality.preset:this.quality,speed)
   this.renderer.info.autoReset=!bike&&!this.effects
   if(bike||this.effects)this.renderer.info.reset()
   // A shared local tangent keeps road paint, tyres and instanced actors
@@ -249,8 +254,8 @@ void main(){
   // The floating origin changes with movement. While stationary, reuse
   // static shadows between updates instead of drawing the city twice.
   const now=performance.now()
-  if(!this.lastPosition||now-this.lastShadow>250||now-this.lastShadow>=this.shadowInterval&&distance(this.lastPosition,p)>.08){
-   this.lastShadow=now;this.lastPosition={...p};this.renderer.shadowMap.needsUpdate=true;mark('shadow')
+  if(!this.lastPosition||now-this.lastShadow>250||now-this.lastShadow>=this.shadowInterval+Math.abs(speed)*2&&distance(this.lastPosition,p)>.08){
+   this.lastShadow=now;this.lastPosition??={...p};this.lastPosition.lng=p.lng;this.lastPosition.lat=p.lat;this.renderer.shadowMap.needsUpdate=true;mark('shadow')
   }
   const drawStart=perf?performance.now():0
   if(this.effects&&this.highSun)this.effects.draw(this.renderer,this.scene,this.camera,this.world,this.highSun,this.environment)

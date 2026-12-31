@@ -4,13 +4,21 @@ import {clip} from './tile'
 import * as THREE from 'three'
 const detail=loadCityDetail()
 let world:WorldData
+let features:WorldData['buildings']=[]
 self.onmessage=async({data})=>{
  const {id,kind,anchor}=data
  try{
+  if(kind==='chunk'){
+   if(data.reset)features=[]
+   features.push(...data.features)
+   return
+  }
   if(kind==='data'){world=data.world;return}
   const survey=await detail
   if(kind==='index'){
-   const buildings=survey?.mergeBuildings(data.features,anchor)??data.features
+   if(data.empty)features=[]
+   const buildings=survey?.mergeBuildings(features,anchor)??features
+   features=[]
    self.postMessage({id,buildings,cells:index(buildings)})
    return
   }
@@ -27,11 +35,14 @@ self.onmessage=async({data})=>{
    g.setAttribute('color',new THREE.Float32BufferAttribute(b.colors,3))
    g.setAttribute('uv',new THREE.Float32BufferAttribute(b.uv,2))
    g.computeVertexNormals();g.computeBoundingBox();g.computeBoundingSphere()
+   const count=b.positions.length/3,capacity=2**Math.ceil(Math.log2(count))
    const attrs=Object.entries(g.attributes).map(([name,a])=>{
-    transfer.push(a.array.buffer as ArrayBuffer)
-    return {name,array:a.array,size:a.itemSize}
+    const array=new Float32Array(capacity*a.itemSize)
+    array.set(a.array)
+    transfer.push(array.buffer)
+    return {name,array,size:a.itemSize}
    })
-   parts.push({key,attrs,box:g.boundingBox,sphere:g.boundingSphere})
+   parts.push({key,count,attrs,box:g.boundingBox,sphere:g.boundingSphere})
   }
   self.postMessage({id,parts,guards,roads,shoreline}, {transfer})
  }catch(e){self.postMessage({id,error:String(e)})}

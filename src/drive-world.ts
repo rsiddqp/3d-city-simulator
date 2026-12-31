@@ -1,6 +1,6 @@
 import {plain,request} from './terrain-client'
-type Result={parts:{key:string,attrs:{name:string,array:Float32Array,size:number}[],box:THREE.Box3,sphere:THREE.Sphere}[],guards:Guardrails,shoreline:THREE.Vector2[][],roads:StreetSegment[]}
-import {perf,mark,begin,pilot,route,mapRender} from './perf.ts'
+type Result={parts:{key:string,count:number,attrs:{name:string,array:Float32Array,size:number}[],box:THREE.Box3,sphere:THREE.Sphere}[],guards:Guardrails,shoreline:THREE.Vector2[][],roads:StreetSegment[]}
+import {mark} from './perf.ts'
 import {fence} from './fence'
 import {RiverLight,streetMaterials} from './materials'
 import {quay} from './riverfront'
@@ -307,6 +307,8 @@ export class DriveWorld{
    return new THREE.MeshBasicMaterial({map,side:THREE.DoubleSide})
   }
   this.materials={
+   mass:new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide}),
+   outline:new THREE.MeshBasicMaterial({color:0x83949e,side:THREE.DoubleSide}),
    lettering:flat(0xffffff,texture(1024,lettering)),trim:flat(0xffffff),display:sign(0),acmi:sign(1),metro:sign(2),
    plaza:flat(0xffffff,texture(512,setts)),glass:flat(0xffffff,texture(256,glazing)),
    old:flat(0xffffff,facadeTexture(false)),modern:flat(0xffffff,facadeTexture(true)),station:flat(0xffffff,heritageTexture('station')),stationGround:flat(0xffffff,heritageTexture('station',true)),stationEntrance:flat(0xffffff,texture(1024,entrance)),cathedral:flat(0xffffff,heritageTexture('cathedral')),heritage:flat(0xffffff,heritageTexture('heritage')),federation:flat(0xffffff,texture(512,pinwheel)),copper:flat(0x507e72),slate:flat(0x5a666c),sandstone:flat(0xc2ae8d),roof:flat(0xffffff,stipple('#b4b1a8',183)),
@@ -368,6 +370,7 @@ export class DriveWorld{
   }
  }
  private tiles=new Map<string,{group:THREE.Group,anchor:Location,result:Result}>()
+ private generation=0
  private pending=false
  private supplied?:WorldData
  private ready?:{key:string,anchor:Location,result:Result}
@@ -377,6 +380,10 @@ export class DriveWorld{
  hasWorld(){return this.tiles.size>0}
  *prepare(data:WorldData,p:Location){
   if(!data.buildings.length||!data.transport.length)return
+  frameWork.cancel('sources')
+  this.ready=undefined
+  this.generation++
+  for(const [key,t] of this.tiles)if(distance(t.anchor,p)>720){this.evict(t.group);this.tiles.delete(key)}
   yield* this.supply(data)
   // Warm the immediate neighbourhood while the overhead map is still visible.
   for(let i=0;i<9;i++){
@@ -393,6 +400,8 @@ export class DriveWorld{
   const transport=yield* plain(data.transport.filter(f=>!data.segments||f.properties?.class==='pier'))
   const parks=yield* plain(data.parks),water=yield* plain(data.water)
   yield request<void>({kind:'data',world:{buildings,transport,parks,water,segments:data.segments}})
+  this.generation++
+  if(data.segments)this.activeDecks=physicalWays(data.segments.filter(r=>r.bridge))
   this.supplied=data
   this.materialKeys=Object.keys(this.materials)
  }
@@ -417,10 +426,11 @@ export class DriveWorld{
   return next
  }
  private async fetch(next:{key:string,anchor:Location}){
+  const generation=this.generation
   this.pending=true
   try{
    const result=await request<Result>({kind:'tile',anchor:next.anchor,keys:this.materialKeys})
-   this.ready={...next,result}
+   if(generation===this.generation)this.ready={...next,result}
   }finally{this.pending=false}
  }
  private commit(p:Location){
@@ -431,15 +441,17 @@ export class DriveWorld{
   if(distance(p,anchor)>730||this.tiles.has(key))return
   const start=performance.now(),group=new THREE.Group()
   for(const part of result.parts){
-   const count=part.attrs[0].array.length/3
+   const count=part.count
    const bucket=String(2**Math.ceil(Math.log2(count)))
    const reused=this.pool.get(bucket)?.pop()
    const g=reused??new THREE.BufferGeometry()
    if(reused)this.pooled--
    for(const {name,array,size} of part.attrs){
-    if(!reused)g.setAttribute(name,new THREE.BufferAttribute(new Float32Array(Number(bucket)*size),size).setUsage(THREE.DynamicDrawUsage))
-    const a=g.getAttribute(name) as THREE.BufferAttribute
-    a.array.set(array);a.clearUpdateRanges();a.addUpdateRange(0,array.length);a.needsUpdate=true
+    if(!reused)g.setAttribute(name,new THREE.BufferAttribute(array,size).setUsage(THREE.DynamicDrawUsage))
+    else{
+     const a=g.getAttribute(name) as THREE.BufferAttribute
+     a.array=array;a.clearUpdateRanges();a.addUpdateRange(0,count*size);a.needsUpdate=true
+    }
    }
    g.userData.bucket=bucket;g.setDrawRange(0,count)
    g.boundingBox=new THREE.Box3().copy(part.box);g.boundingSphere=new THREE.Sphere().copy(part.sphere)
@@ -452,8 +464,39 @@ export class DriveWorld{
   Object.setPrototypeOf(result.guards,Guardrails.prototype)
   result.parts=[]
   this.tiles.set(key,{group,anchor,result});this.terrain.add(group)
-  this.activeDecks=result.roads
+  if(!this.activeDecks.length)this.activeDecks=result.roads
   mark('swap',start)
+ }
+ private frustum=new THREE.Frustum()
+ private projection=new THREE.Matrix4()
+ private sphere=new THREE.Sphere()
+ private ordered:THREE.Group[]=[]
+ limit(camera:THREE.Camera,preset:string,speed:number){
+  const low=this.compact||preset==='Low',high=!low&&preset==='High'
+  let calls=low?185:high?440:300,triangles=low?240000:high?750000:480000
+  const range=(low?405:high?530:475)-Math.min(45,Math.abs(speed)*1.4)
+  this.frustum.setFromProjectionMatrix(this.projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
+  this.ordered.length=0
+  for(const t of this.tiles.values())this.ordered.push(t.group)
+  this.ordered.sort((a,b)=>a.position.lengthSq()-b.position.lengthSq())
+  for(const group of this.ordered){
+   const d=group.position.length()
+   const old=group.userData.lod??0
+   const lod=d>(old===2?340:375)?2:d>(old?205:235)?1:0
+   group.userData.lod=lod
+   for(const o of group.children){
+    const mesh=o as THREE.Mesh,key=o.name,g=mesh.geometry
+    o.visible=false
+    if(d>range+136)continue
+    if(key==='mass'?lod!==1:key==='outline'?lod!==2:lod&&/^(modern|old|storey|roof|trim|lettering|wire|paint)$/.test(key))continue
+    const s=this.sphere.copy(g.boundingSphere!)
+    s.center.add(group.position)
+    if(!this.frustum.intersectsSphere(s)&&d>155)continue
+    const n=g.drawRange.count/3
+    if(calls<=0||n>triangles)continue
+    calls--;triangles-=n;o.visible=true
+   }
+  }
  }
  private evict(group:THREE.Group){
   this.terrain.remove(group)
@@ -512,6 +555,17 @@ export class DriveWorld{
     let top=h
     const outer=rings[0],center=outer.reduce((sum,v)=>sum.add(v),new THREE.Vector2()).multiplyScalar(1/outer.length)
     const extent=outer.reduce((v,q)=>Math.max(v,q.distanceTo(center)),0)
+    if(wall===batches.modern||wall===batches.old){
+     for(const layer of [batches.mass,batches.outline]){
+      if(layer===batches.outline&&h<6)continue
+      const ring=layer===batches.mass?outer:outer.filter((_,i)=>i%Math.max(1,Math.floor(outer.length/10))===0)
+      polygonSurface(layer,[ring],h,roofColor)
+      for(let i=0;i<ring.length;i++){
+       const a=ring[i],b=ring[(i+1)%ring.length]
+       quad(layer,new THREE.Vector3(a.x,base,a.y),new THREE.Vector3(b.x,base,b.y),new THREE.Vector3(b.x,h,b.y),new THREE.Vector3(a.x,h,a.y),color)
+      }
+     }
+    }
     const pitch=!f.properties?.supports_upper&&rings.length===1&&extent<65&&h<80?ridge(outer,Number(f.properties?.roof_type),h-base):undefined
     const stationDome=landmark==='station'&&base>19&&h>35&&extent<14
     const cathedralSpire=landmark==='cathedral'&&base>25&&extent<14&&(h>65||center.y>local(position,{lng:144.9677,lat:-37.8169}).z)
@@ -816,6 +870,6 @@ export class DriveWorld{
   this.landmarks.update(position)
   this.river.update(performance.now()*.001)
   const water=(this.materials.water as THREE.MeshStandardMaterial).map;if(water){const t=performance.now()*.000006;water.offset.set(t%1,(t*.67)%1)}
-  this.ground.position.set(0,-.21,0)
+  this.ground.position.set((145-position.lng)*88000%180,-.21,(position.lat+38)*111195%180)
  }
 }

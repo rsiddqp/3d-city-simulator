@@ -7,7 +7,7 @@ import type {ActorKind,StreetSegment} from './traffic.ts'
 type Junction={position:Location;kind:'INT'|'POS';approaches:Edge[];axis:number}
 type Edge={segment:StreetSegment;dir:1|-1;start:Location;end:Location;heading:number}
 type Leg={points:Location[];lengths:number[];length:number;edge:Edge;next?:Edge;following?:Leg}
-export type TrafficActor={id:number;kind:ActorKind;position:Location;heading:number;speed:number;cruise:number;style:number;phase:number;leg:Leg;along:number;side:number;impact:number;impulse:number;impactHeading:number;offset:Location;dwell:number;stalled?:number;visited?:string[];journey?:Location;retiring?:boolean;cyclist?:boolean}
+export type TrafficActor={id:number;kind:ActorKind;position:Location;heading:number;speed:number;cruise:number;style:number;phase:number;leg:Leg;along:number;side:number;impact:number;impulse:number;impactHeading:number;offset:Location;dwell:number;deferred?:number;stalled?:number;visited?:string[];journey?:Location;retiring?:boolean;cyclist?:boolean}
 export type Signal={id:string;position:Location;heading:number;green:boolean;amber:boolean}
 export type TrafficEnvironment={signals?:{id:string;position:Location;kind:'INT'|'POS'}[];covers?:(p:Location)=>boolean;sidewalk?:(p:Location)=>boolean;road?:(p:Location)=>boolean}
 export type ActivitySample={position:Location;count:number}
@@ -330,7 +330,8 @@ export class TrafficSimulation{
    }
   }
  }
- step(p:Location,dt:number,player?:Location,heading=this.focusHeading){
+ private phase=0
+ step(p:Location,dt:number,player?:Location,heading=this.focusHeading,stagger=false){
   this.focusHeading=heading;this.playerCar=player
   dt=Math.min(.18,Math.max(0,dt));this.time+=dt
   // Keep every actor in the visible district. Replenishment and retirement occur
@@ -366,7 +367,14 @@ export class TrafficSimulation{
   }
   const vehicles=this.actors.filter(a=>a.kind!=='pedestrian')
   const motion=new Map(vehicles.map(a=>[a.id,sample(a.leg,a.along).heading]))
+  const elapsed=dt,phase=this.phase++%2
   for(const a of this.actors){
+   // Stagger distant pedestrians only. Nearby actors retain collision cadence.
+   if(stagger&&elapsed<.05&&a.kind==='pedestrian'&&a.id%2===phase&&distance(a.position,p)>38){
+    a.deferred=elapsed;continue
+   }
+   const dt=elapsed+(a.deferred??0)
+   a.deferred=0
    // A newly streamed junction can reconnect a previously clipped road.
    if(a.retiring&&a.stalled&&a.stalled>2&&a.dwell<=0){
     const retry=this.choose(a)

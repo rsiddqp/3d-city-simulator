@@ -1,6 +1,7 @@
 const params=new URLSearchParams(globalThis.location?.search)
 export const perf=params.get('perf')==='1'
-export const pilot=perf&&params.get('pilot')
+const mode=params.get('pilot')
+export const pilot=perf&&(mode==='car'||mode==='bike')&&mode
 const panel=perf?document.createElement('pre'):null
 if(panel){
  panel.style.cssText='position:fixed;top:60px;left:5px;background:#001c;color:white;z-index:9999;pointer-events:none;padding:6px'
@@ -26,7 +27,7 @@ export function begin(now:number){
  }
  last=now;spans={}
 }
-const points=[[144.958,-37.812],[144.966,-37.8144],[144.965,-37.8217],[144.958,-37.824],[144.951,-37.822],[144.948,-37.818],[144.942,-37.815]]
+import {points} from './benchmark-route.ts'
 let metres=0
 export function route(dt:number,speed:number){
  metres+=dt*speed
@@ -36,6 +37,6 @@ export function route(dt:number,speed:number){
   if(d<=len)return {position:{lng:x+(u-x)*d/len,lat:y+(v-y)*d/len},heading:Math.atan2(east,north)*180/Math.PI,speed}
   d-=len
  }
- metres=0
- return route(0,speed)
+ const [lng,lat]=points.at(-1)!
+ return {position:{lng,lat},heading:270,speed:0}
 }

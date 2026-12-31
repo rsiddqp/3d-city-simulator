@@ -1,5 +1,5 @@
 import type {WorldData} from './drive-world'
-let worker:Worker,id=0
+let worker:Worker|undefined,id=0
 const pending=new Map<number,{resolve:(v:any)=>void,reject:(e:Error)=>void}>()
 export function request<T>(message:object){
  if(!worker){
@@ -10,11 +10,11 @@ export function request<T>(message:object){
    if(data.error)job?.reject(Error(data.error))
    else job?.resolve(data)
   }
-  worker.onerror=e=>{for(const job of pending.values())job.reject(Error(e.message));pending.clear()}
+  worker.onerror=e=>{worker?.terminate();worker=undefined;for(const job of pending.values())job.reject(Error(e.message));pending.clear()}
  }
  return new Promise<T>((resolve,reject)=>{
-  worker.postMessage({...message,id:++id})
-  if('kind' in message&&message.kind==='data')resolve(undefined as T)
+  worker!.postMessage({...message,id:++id})
+  if('kind' in message&&(message.kind==='data'||message.kind==='chunk'))resolve(undefined as T)
   else pending.set(id,{resolve,reject})
  })
 }

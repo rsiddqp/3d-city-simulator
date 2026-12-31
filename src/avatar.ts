@@ -1,4 +1,4 @@
-import {perf,mark,begin,pilot,route,mapRender} from './perf.ts'
+import {perf,mark} from './perf.ts'
 import {TyreTrail} from './tyre-trail'
 import * as THREE from 'three'
 import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethod, type Map } from 'maplibre-gl'
@@ -99,7 +99,7 @@ export class AvatarLayer implements CustomLayerInterface {
     void this.trees.load().then(()=>{this.trees.update(this.position);map.triggerRepaint()})
   }
   update(position: Location, heading: number, walking: boolean, running: boolean, delta: number, cameraHeading=heading) {
-    this.position = position; this.trees.update(position,delta); this.furniture.update(position); const t=perf?performance.now():0;this.traffic.update(position,delta,cameraHeading);if(perf)mark('traffic',t);if(!this.driveRenderer?.enabled)this.facades.update(position);this.urban.update(position);this.storefronts.update(position); this.heading = heading; this.walking = walking; this.running = running
+    this.position = position; this.trees.update(position,delta); this.furniture.update(position); const t=perf?performance.now():0;this.traffic.update(position,delta,cameraHeading,this.nativeDriving);if(perf)mark('traffic',t);if(!this.driveRenderer?.enabled)this.facades.update(position);this.urban.update(position);this.storefronts.update(position); this.heading = heading; this.walking = walking; this.running = running
     if (walking&&!this.skating) this.step += delta * (running ? 12 : 8)
     const stride = walking&&!this.skating ? Math.sin(this.step) * (running ? 0.7 : 0.48) : 0
     this.legs[0].rotation.x = stride; this.legs[1].rotation.x = -stride

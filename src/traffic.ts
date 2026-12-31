@@ -176,7 +176,12 @@ export class CityTraffic {
  signal(p:Location,h:number){return this.sim.nearbySignal(p,h)}
  pedestrianNear(p:Location,talk=false){return this.sim.pedestrianNear(p,talk)}
  counts(){return {pedestrians:this.sim.actors.filter(a=>a.kind==='pedestrian'&&!a.cyclist).length,cars:this.sim.actors.filter(a=>a.kind==='car').length,buses:this.countsPT.buses,trams:this.countsPT.trams+this.sim.actors.filter(a=>a.kind==='tram').length}}
- update(p:Location,dt:number,heading=0){
+ private elapsed=0
+ update(p:Location,dt:number,heading=0,cull=false){
+  this.elapsed+=dt
+  if(cull&&this.elapsed<1/30-.0001)return
+  dt=this.elapsed;this.elapsed=0
+  const yaw=heading*Math.PI/180,fx=Math.sin(yaw),fz=-Math.cos(yaw)
   if(!this.group.visible)return
   if(this.table){
    const obstacles=this.sim.actors.map(a=>({p:a.position,lift:this.sim.height(a),car:a.kind==='car'}))
@@ -184,11 +189,12 @@ export class CityTraffic {
    this.table.update(p,this.roads,Math.min(.15,dt),this.sim.playerHeight,obstacles)
    this.sim.transit=Array.from(this.table.units.values())
   }
-  this.sim.step(p,dt,this.playerCar,heading)
+  this.sim.step(p,dt,this.playerCar,heading,cull)
   const counts:Record<string,number>={}
   const palette=[0x3a5e75,0xc77145,0x417d69,0xd9c5a1,0x8c6a9a,0x8099ad,0x2a3544,0xe5e1d5,0xa84c4d,0x478e99,0xd8a646,0x564651]
   const auto=[0xc9ced2,0x36596d,0xbb554d,0xe9daac,0x3f555e,0x384246]
   const place=(name:string,x:number,y:number,z:number,angle:number,rx=0,rz=0,color?:number,sx=1,sy=1,sz=1)=>{
+   if(cull&&x*fx+z*fz< -24)return
    const mesh=this.meshes[name];const i=counts[name]||0;if(i>=mesh.instanceMatrix.count)return
    this.matrix.position.set(x,y,z);this.matrix.rotation.set(rx,angle,rz,'YXZ');this.matrix.scale.set(sx,sy,sz);this.matrix.updateMatrix();mesh.setMatrixAt(i,this.matrix.matrix)
    if(color!==undefined)mesh.setColorAt(i,this.tint.setHex(color))
@@ -199,6 +205,7 @@ export class CityTraffic {
    const pt=a.position
    const metres=distance(p,pt);if(metres>(a.kind==='pedestrian'?220:400))continue
    const x=(pt.lng-p.lng)*111195*Math.cos(p.lat*Math.PI/180),z=-(pt.lat-p.lat)*111195
+   if(cull&&x*fx+z*fz< -22)continue
    const ang=-a.heading*Math.PI/180
    const lift=this.sim.height(a)+(a.kind==='pedestrian'?stepLift(pt):0),segment=a.leg.edge.segment
    const pitch=a.kind!=='pedestrian'&&segment.bridge&&!a.leg.next

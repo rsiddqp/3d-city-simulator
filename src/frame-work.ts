@@ -1,4 +1,4 @@
-import {perf,mark,begin,pilot,route,mapRender} from './perf.ts'
+import {perf,mark} from './perf.ts'
 /** Cooperative main-thread jobs. Each generator yields after a small unit of
  * work; only spend the budget remaining after drawing the foreground. */
 export class FrameWork{
@@ -35,6 +35,8 @@ export function renderScale(preset:Preset,mobile:boolean){
 // quality. Promotion needs a much longer stable run to avoid oscillation.
 export class FrameQuality{
  preset:Preset='Medium'
+ scale=1
+ private ceiling=1.18
  private elapsed=0
  private frames=0
  private slow=0
@@ -52,12 +54,18 @@ export class FrameQuality{
   this.slow=this.fps<this.target*.9?this.slow+1:0
   this.stable=this.fps>=this.target*.975?this.stable+1:0
   if(this.retry>0)this.retry--
+  else if(this.stable>=4)this.ceiling=Math.min(1.18,this.ceiling+.025)
+  // Ramp pixel cost independently from shadow and visibility tiers.
+  const previous=this.scale
+  const goal=renderScale(this.preset,false)
+  if(this.slow&&this.scale>.72)this.scale=Math.max(.72,this.scale-.05)
+  else if(this.stable>=4&&!this.retry)this.scale=Math.min(this.ceiling,goal,this.scale+.025)
   if(this.slow>=2&&this.preset!=='Low'){
    this.preset=this.preset==='High'?'Medium':'Low'
-   this.retry=25
+   this.ceiling=Math.max(.72,this.scale-.025);this.retry=25
   }else if(this.stable>=10&&!this.retry&&this.preset!=='High'){
    this.preset=this.preset==='Low'?'Medium':'High'
-  }else return false
+  }else return previous!==this.scale
   this.stable=this.slow=0
   return true
  }

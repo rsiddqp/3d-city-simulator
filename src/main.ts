@@ -1,3 +1,4 @@
+import {MotionClock} from './motion'
 import {plain,request} from './terrain-client'
 import {perf,mark,begin,pilot,route,mapRender} from './perf.ts'
 import {locationLabel} from './navigation'
@@ -32,6 +33,9 @@ import {fetchLiveRoad,roadActivity,fetchWeather,cityEnvironment,freshness,ageLab
 import {melbourneDay} from './events'
 import {frameWork} from './frame-work'
 
+const motion=new MotionClock()
+const shownCar={position:motion.view,heading:0,speed:0,steering:0}
+document.addEventListener('visibilitychange',()=>{motion.reset();lastFrame=performance.now()})
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 let map: maplibregl.Map
 let avatar: AvatarLayer
@@ -51,7 +55,7 @@ const demos:Record<string,[number,number,number]>={
  buses:[144.96404,-37.81164,82]
 }
 const demo=new URLSearchParams(location.search).get('start')||''
-const initial=Object.hasOwn(demos,demo)?demos[demo]:[START.lng,START.lat,START_HEADING]
+const initial=pilot?[144.9557045,-37.8130568,72]:Object.hasOwn(demos,demo)?demos[demo]:[START.lng,START.lat,START_HEADING]
 let position:Location={lng:initial[0],lat:initial[1]},cameraHeading=initial[2],playerHeading=cameraHeading,walked=0
 let surface=ground
 let decks:StreetSegment[]=[]
@@ -309,24 +313,70 @@ function loadBuildings(){
  const job=refreshGeography(anchor)
  frameWork.schedule('geography',job)
 }
+// Cache only while the MapLibre tile bytes remain live. Decode in small
+// batches so a dense CBD tile cannot monopolise an entire animation frame.
+const decodedLayers=new WeakMap<object,Map<string,MapGeoJSONFeature[]>>()
+function* queryLayer(sourceLayer:string){
+ const cache=map.style?.sourceCaches?.openmaptiles
+ if(!cache?.getRenderableIds||!cache.getTileByID)return map.querySourceFeatures('openmaptiles',{sourceLayer})
+ const seen=new Set<string>(),out:maplibregl.MapGeoJSONFeature[]=[]
+ for(const id of cache.getRenderableIds()){
+  const tile=cache.getTileByID(id)
+  if(!tile)continue
+  const key=String(tile.tileID.canonical.key)
+  if(seen.has(key))continue
+  seen.add(key)
+  const index=tile.latestFeatureIndex,bytes=index?.rawTileData
+  let start=performance.now()
+  if(!bytes||!index.loadVTLayers||!index.getId){
+   tile.querySourceFeatures(out,{sourceLayer})
+  }else{
+   const layers=decodedLayers.get(bytes)??new Map<string,MapGeoJSONFeature[]>()
+   decodedLayers.set(bytes,layers)
+   const cached=layers.get(sourceLayer)
+   if(cached){for(const f of cached)out.push(f)}
+   else{
+    const layer=index.loadVTLayers()[sourceLayer],items:MapGeoJSONFeature[]=[]
+    const {x,y,z}=tile.tileID.canonical
+    for(let i=0;layer&&i<layer.length;i++){
+     const f=layer.feature(i),feature=f.toGeoJSON(x,y,z) as MapGeoJSONFeature
+     feature.id=index.getId(f,sourceLayer)
+     items.push(feature);out.push(feature)
+     if(i%16===15){
+      mark('query',start)
+      yield
+      start=performance.now()
+     }
+    }
+    layers.set(sourceLayer,items)
+   }
+  }
+  mark('query',start)
+  yield
+ }
+ return out
+}
 function* refreshGeography(anchor:Location):Generator<void|Promise<void>,void,void>{
  try{
-  const nextBuildings=map.querySourceFeatures('openmaptiles',{sourceLayer:'building'}).filter(f=>f.properties?.hide_3d!==true)
+  const nextBuildings=(yield* queryLayer('building')).filter(f=>f.properties?.hide_3d!==true)
   if(!nextBuildings.length&&buildings.length)return
   yield
   let indexed!:{buildings:typeof nextBuildings,cells:typeof footprintCells}
-  const features=yield* plain(nextBuildings)
-  yield request<typeof indexed>({kind:'index',features,anchor}).then(value=>{indexed=value})
+  for(let i=0;i<nextBuildings.length;i+=64){
+   const features=yield* plain(nextBuildings.slice(i,i+64))
+   yield request<void>({kind:'chunk',reset:i===0,features})
+  }
+  yield request<typeof indexed>({kind:'index',empty:!nextBuildings.length,anchor}).then(value=>{indexed=value})
   const {buildings:next,cells}=indexed
   if(distance(anchor,position)>240){driveGeoAt=undefined;return}
   yield
-  const transport=map.querySourceFeatures('openmaptiles',{sourceLayer:'transportation'});if(!transport.length)return
+  const transport=(yield* queryLayer('transportation'));if(!transport.length)return
   yield
-  const water=map.querySourceFeatures('openmaptiles',{sourceLayer:'water'}),nextWater=areaIndex(water,true),nextPiers=areaIndex(transport.filter(f=>f.properties?.class==='pier'))
+  const water=(yield* queryLayer('water')),nextWater=areaIndex(water,true),nextPiers=areaIndex(transport.filter(f=>f.properties?.class==='pier'))
   yield
-  const park=map.querySourceFeatures('openmaptiles',{sourceLayer:'park'})
+  const park=(yield* queryLayer('park'))
   yield
-  const parks=[...park,...map.querySourceFeatures('openmaptiles',{sourceLayer:'landcover'}).filter(f=>['grass','wood'].includes(String(f.properties?.class)))]
+  const parks=[...park,...(yield* queryLayer('landcover')).filter(f=>['grass','wood'].includes(String(f.properties?.class)))]
   const nextRoads=yield* streamStreets(transport,anchor)
   yield
   if(distance(anchor,position)>240){driveDataDirty=true;driveGeoAt=undefined;return}
@@ -337,13 +387,14 @@ function* refreshGeography(anchor:Location):Generator<void|Promise<void>,void,vo
   worldData=incoming
   if(!avatar.nativeDriving)syncDecks(physicalWays(roads.filter(s=>s.bridge)),spawning)
   avatar.refreshDriving(worldData)
-  if(!avatar.nativeDriving&&!rendererFailed)startDriveView()
   yield
   avatar.setVehicle(car,driving,0,false);avatar.setBike(bike);avatar.setTraffic(transport,blockAt,cityDetail,cameraHeading,nextRoads)
   yield
+  if(!avatar.nativeDriving&&!rendererFailed)startDriveView()
+  yield
   navigation?.refresh(anchor);frontageCache.clear()
   yield
-  const pois=map.querySourceFeatures('openmaptiles',{sourceLayer:'poi'});const inLane=roadCells
+  const pois=(yield* queryLayer('poi'));const inLane=roadCells
   avatar.setFurniture(pois,p=>inLane(p)||!!cityDetail?.road(p));avatar.setFacades(buildings);mappedPlaces=osmPlaces(pois);refreshPlaces()
   yield
   avatar.setStorefronts(allPlaces,cityDetail?cityDetail.nearBuildings(anchor,140):buildings)
@@ -749,6 +800,7 @@ function toggleCar(){
 function frame(now: number) {
   begin(now)
   const rawDt=Math.max(0,(now-lastFrame)/1000),dt=Math.min(0.16,rawDt);lastFrame=now
+  if(document.hidden){motion.reset();requestAnimationFrame(frame);return}
   if(ready && !overview && !$<HTMLDialogElement>('help').open) {
     const turn=(pressed.has('e')?1:0)-(pressed.has('q')?1:0)
     const thumb=stick.read()
@@ -757,54 +809,63 @@ function frame(now: number) {
     const f=((pressed.has('w')?1:0)-(pressed.has('s')?1:0))||(driving?thumb.forward:travel.forward)
     const r=((pressed.has('d')?1:0)-(pressed.has('a')?1:0))||(driving?steeringAxis(thumb.right):0)
     const running=pressed.has('shift')||(!driving&&travel.fast)
+    const ticks=motion.begin(bike?'bike':driving?'car':'',rawDt,position,playerHeading)
     let moved=false
     if(avatar.nativeDriving&&(pilot==='bike'||pilot==='car')){
       const pose=route(dt,pilot==='bike'?10:32)
       position=pose.position;cameraHeading=playerHeading=pose.heading
+      surface=sampleSurface(decks,position,surface.height,pilot==='car',playerHeading,true)??ground
+      applyFloor()
+      follow();avatar.update(position,playerHeading,false,false,dt,cameraHeading)
       if(pilot==='bike'){if(!bike)toggleBike();Object.assign(bike!,pose);avatar.setBike(bike)}
       else{driving=true;car={...pose,steering:0};avatar.setVehicle(car,true,dt,false)}
-      follow();avatar.update(position,playerHeading,false,false,dt,cameraHeading)
       avatar.drawDriving(cameraHeading,pose.speed,false,dt,blockAt,rawDt,driving)
     }else if(bike){
       const roughness=surface.deck?0:cityDetail?.bikeRoughness(position)??0
       const pad=dial.read()
       const input={power:pressed.has('w')?1:pad.power,steer:r||pad.steer,brake:pressed.has('s')||pressed.has(' ')?1:pad.brake}
-      let remaining=dt
-      while(remaining>0){
-        const step=Math.min(remaining,1/60);remaining-=step
+      for(let i=0;i<ticks;i++){
+        motion.save(position,playerHeading)
+        const step=1/60
         ride(bike,input,step,surface.grade+terrainGrade(),footBlocked,environment.rain,roughness)
         position=bike.position;playerHeading=bike.heading
         surface=streetFloor(position,playerHeading,false)??surface
       }
       cameraHeading=playerHeading
       applyFloor();follow()
-      avatar.update(position,playerHeading,false,false,dt,cameraHeading)
+      const view=motion.sample(position,playerHeading)
+      avatar.update(view,view.heading,false,false,dt,view.heading)
       avatar.setBike(bike)
-      avatar.drawDriving(cameraHeading,bike.speed,false,dt,blockAt,rawDt,false)
+      avatar.drawDriving(view.heading,bike.speed,false,dt,blockAt,rawDt,false)
     }else if(driving&&car){
       const prior=car.position
       const drift=pressed.has('drift')||running
       const braking=pressed.has(' ')||pendingSkate||(running&&Math.abs(r)<.2&&!car.charge)
-      let next={...car,hit:false},remaining=dt
-      while(remaining>0){
-        const step=driveStep(remaining,next.speed);remaining-=step
-        const previous=next.position,velocity=next.speed
-        next=stepDrive(next,{throttle:f,steering:r,brake:braking,drift},step,canTraverse)
-        const paved=!!surface.deck||!!cityDetail?.road(next.position)||
-          (!cityDetail?.sidewalk(next.position)&&isRoad(next.position,roadCells.nearby(next.position)))
-        kerbResponse(next,paved,step)
-        const hit=Math.abs(velocity)>.2?avatar.trafficImpact(previous,next.position,next.heading,velocity):undefined
-        if(hit&&Math.abs(velocity)>.2){
-          next.damage=Math.min(1,(next.damage||0)+hit.strength*(hit.kind==='pedestrian'?.025:.13))
-          next.impact=Math.min(1,Math.abs(velocity)/16);next.boost=0;next.charge=0;next.slip=0
-          next.speed=hit.kind==='pedestrian'?velocity*.6:-velocity*.12
-          if(hit.kind!=='pedestrian')next.position=previous
-          if(now-lastImpact>1200){lastImpact=now;notice(hit.kind==='pedestrian'?'Pedestrian collision · slow down':hit.kind==='tram'?'Tram collision · give way':'Vehicle collision · damage sustained')}
-          break
+      let next=car
+      const input={throttle:f,steering:r,brake:braking,drift}
+      for(let i=0;i<ticks;i++){
+        motion.save(next.position,next.heading)
+        let remaining=1/60
+        while(remaining>0){
+          const step=driveStep(remaining,next.speed);remaining-=step
+          const previous=next.position,velocity=next.speed
+          next=stepDrive(next,input,step,canTraverse)
+          const paved=!!surface.deck||!!cityDetail?.road(next.position)||
+            (!cityDetail?.sidewalk(next.position)&&isRoad(next.position,roadCells.nearby(next.position)))
+          kerbResponse(next,paved,step)
+          const hit=Math.abs(velocity)>.2?avatar.trafficImpact(previous,next.position,next.heading,velocity):undefined
+          if(hit&&Math.abs(velocity)>.2){
+            next.damage=Math.min(1,(next.damage||0)+hit.strength*(hit.kind==='pedestrian'?.025:.13))
+            next.impact=Math.min(1,Math.abs(velocity)/16);next.boost=0;next.charge=0;next.slip=0
+            next.speed=hit.kind==='pedestrian'?velocity*.6:-velocity*.12
+            if(hit.kind!=='pedestrian')next.position=previous
+            if(now-lastImpact>1200){lastImpact=now;notice(hit.kind==='pedestrian'?'Pedestrian collision · slow down':hit.kind==='tram'?'Tram collision · give way':'Vehicle collision · damage sustained')}
+            break
+          }
+          surface=streetFloor(next.position,next.heading,true)??surface
+          if("hit" in next&&next.hit){next.damage=Math.min(1,(next.damage||0)+Math.abs(velocity)*.004);next.speed=-velocity*.08
+            if(Math.abs(velocity)>5&&now-lastImpact>1300){lastImpact=now;notice('Impact · reverse to clear the obstacle')}break}
         }
-        surface=streetFloor(next.position,next.heading,true)??surface
-        if(next.hit){next.damage=Math.min(1,(next.damage||0)+Math.abs(velocity)*.004);next.speed=-velocity*.08
-          if(Math.abs(velocity)>5&&now-lastImpact>1300){lastImpact=now;notice('Impact · reverse to clear the obstacle')}break}
       }
       car=next;position=car.position;driven+=distance(prior,position)
       playerHeading=car.heading
@@ -813,9 +874,12 @@ function frame(now: number) {
       cameraHeading=(cameraHeading+error*Math.min(1,dt*7)+360)%360
       moved=distance(prior,position)>.0001
       applyFloor()
-      avatar.update(position,playerHeading,false,false,dt,cameraHeading);avatar.setVehicle(car,true,dt,braking)
+      const view=motion.sample(position,playerHeading)
+      Object.assign(shownCar,car)
+      shownCar.position=view;shownCar.heading=view.heading
+      avatar.update(view,view.heading,false,false,dt,view.heading);avatar.setVehicle(shownCar,true,dt,braking)
       if(moved||Math.abs(error)>.05)follow()
-      if(avatar.nativeDriving)avatar.drawDriving(car.heading,car.speed,wideView,dt,blockAt,rawDt,true)
+      if(avatar.nativeDriving)avatar.drawDriving(view.heading,car.speed,wideView,dt,blockAt,rawDt,true)
       if(now-lastVehicleHud>100){lastVehicleHud=now;updateVehicleHud()}
       if(pendingSkate&&Math.abs(car.speed)<.4){car.speed=0;switchFromCar()}
     }else{
@@ -847,11 +911,11 @@ function frame(now: number) {
     if(yaw||moved)follow()
     if(avatar.nativeDriving)avatar.drawDriving(cameraHeading,skate?.speed??0,wideView,dt,blockAt,rawDt,false)
     }
-    if(now-lastSignUpdate>65){lastSignUpdate=now;updateWorldSigns(now)}
+    if(now-lastSignUpdate>85&&now-lastHud<=500){lastSignUpdate=now;updateWorldSigns(now)}
     if(now-lastBuildings>1000){lastBuildings=now;loadBuildings()}
     if(now-lastHud>500){const hud=performance.now();lastHud=now;updateTalk();updateHud();void refreshWiki();void refreshFootfall();updateWikiMarkers();updateEnvironment();mark('HUD',hud)}
   }
-  if(ready&&!overview)frameWork.run(avatar.nativeDriving?Math.max(.9,Math.min(3.0,12-(performance.now()-now))):8)
+  if(ready&&!overview)frameWork.run(avatar.nativeDriving?Math.max(.9,Math.min(1.7,10-(performance.now()-now))):8)
   requestAnimationFrame(frame)
 }
 function setOverview(value: boolean) {
@@ -919,6 +983,7 @@ function installControls() {
     event.preventDefault()
   }
   for(const name of ['selectstart','contextmenu','dragstart'])$('app').addEventListener(name,protectGame,true)
+  window.addEventListener('drive-renderer-restored',()=>{rendererFailed=false;motion.reset();if(!overview)startDriveView()})
   window.addEventListener('drive-renderer-lost',()=>{clearBike();rendererFailed=true;stopDriveView();$('drive-quality').hidden=true;follow();notice('Graphics reset · switched to map renderer')})
   $('drive-quality').addEventListener('click',()=>{const mode=avatar?.cycleDriveQuality();if(mode)notice('Graphics · '+$('drive-quality').textContent)})
 
