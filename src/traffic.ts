@@ -155,12 +155,13 @@ export class CityTraffic {
   add('signalLamp',new THREE.SphereGeometry(.085,8,6),0xffffff,270)
   add('tramPantograph',new THREE.BoxGeometry(.09,.09,1.23),0x4e585d,32)
  }
- receive(features:MapGeoJSONFeature[],position:Location,blocked:(p:Location)=>boolean,detail?:CityDetail,heading=0,segments?:StreetSegment[]){
+ *receive(features:MapGeoJSONFeature[],position:Location,blocked:(p:Location)=>boolean,detail?:CityDetail,heading=0,segments?:StreetSegment[],lanes?:ReturnType<typeof import('./driving.ts').laneIndex>){
+  const network=segments??streetSegments(features,position,560)
+  yield* this.sim.streamNetwork(network,position,blocked,detail?{lanes,signals:detail.signals,covers:p=>detail.covers(p),sidewalk:p=>detail.sidewalk(p),road:p=>detail.road(p)}:{lanes},heading,this.playerCar)
   this.surveyedRoad=detail?p=>detail.road(p):undefined
   this.blocked=blocked
-  const network=segments??streetSegments(features,position,560)
   this.roads=network.filter(s=>s.kind!=='path')
-  this.sim.receive(network,position,blocked,detail?{signals:detail.signals,covers:p=>detail.covers(p),sidewalk:p=>detail.sidewalk(p),road:p=>detail.road(p)}:{},heading,this.playerCar)}
+ }
  setDensity(value:number,_p:Location){this.sim.setDensity('pedestrian',Math.min(this.mobile?68:108,Math.max(5,value)))}
  setActivitySamples(car:ActivitySample[],pedestrian:ActivitySample[]){this.sim.setActivitySamples(car,pedestrian)}
  setTramDensity(value:number){if(this.fallback)this.sim.setDensity('tram',value)}

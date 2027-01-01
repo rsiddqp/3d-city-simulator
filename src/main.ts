@@ -1,3 +1,4 @@
+import {streamLaneIndex} from './driving.ts'
 import {installAnalytics,track} from './analytics'
 import {MotionClock} from './motion'
 import {plain,request} from './terrain-client'
@@ -384,12 +385,14 @@ function* refreshGeography(anchor:Location):Generator<void|Promise<void>,void,vo
   const incoming={buildings:next,transport,segments:nextRoads,detail:cityDetail,water,parks}
   if(!avatar.nativeDriving&&!rendererFailed)yield* avatar.prepareDriving(incoming,anchor)
   const spawning=!worldData.transport.length
-  buildings=next;footprintCells=cells;roads=nextRoads;roadCells=laneIndex(roads,true);waterAreas=nextWater;pierAreas=nextPiers
+  const lanes=yield* streamLaneIndex(nextRoads,true)
+  buildings=next;footprintCells=cells;roads=nextRoads;roadCells=lanes;waterAreas=nextWater;pierAreas=nextPiers
   worldData=incoming
   if(!avatar.nativeDriving)syncDecks(physicalWays(roads.filter(s=>s.bridge),true),spawning)
   avatar.refreshDriving(worldData)
   yield
-  avatar.setVehicle(car,driving,0,false);avatar.setBike(bike);avatar.setTraffic(transport,blockAt,cityDetail,cameraHeading,nextRoads)
+  avatar.setVehicle(car,driving,0,false);avatar.setBike(bike)
+  yield* avatar.setTraffic(transport,blockAt,cityDetail,cameraHeading,nextRoads,lanes)
   yield
   if(!avatar.nativeDriving&&!rendererFailed)startDriveView()
   yield
