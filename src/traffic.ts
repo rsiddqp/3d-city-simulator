@@ -176,6 +176,15 @@ export class CityTraffic {
  impact(previous:Location,next:Location,heading:number,speed:number){return this.sim.impact(previous,next,heading,speed)}
  signal(p:Location,h:number){return this.sim.nearbySignal(p,h)}
  pedestrianNear(p:Location,talk=false){return this.sim.pedestrianNear(p,talk)}
+ nearestTram(p:Location){
+  let nearest:Location|undefined,range=42
+  for(const unit of this.sim.transit){
+   if(unit.service.bus)continue
+   const d=distance(p,unit)
+   if(d<range){nearest=unit;range=d}
+  }
+  return nearest
+ }
  counts(){return {pedestrians:this.sim.actors.filter(a=>a.kind==='pedestrian'&&!a.cyclist).length,cars:this.sim.actors.filter(a=>a.kind==='car').length,buses:this.countsPT.buses,trams:this.countsPT.trams+this.sim.actors.filter(a=>a.kind==='tram').length}}
  private elapsed=0
  update(p:Location,dt:number,heading=0,cull=false){

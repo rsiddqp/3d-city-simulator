@@ -10,19 +10,21 @@ export class StorefrontSigns {
  private anchor?:Location
  private last=0
  readonly anchors=new Map<string,Location>()
- private signature=''
- receive(places:Place[],features:MapGeoJSONFeature[],p:Location){
+ private signature='';
+ *receive(places:Place[],features:MapGeoJSONFeature[],p:Location){
   const nearby=places.filter(v=>['food','shopping','services'].includes(v.category)&&distance(v.location,p)<90).sort((a,b)=>distance(a.location,p)-distance(b.location,p)).slice(0,55)
   const sig=nearby.map(v=>v.id).join('|')
   if(this.anchor&&distance(p,this.anchor)<42&&(this.signature===sig||this.anchors.size>0))return
-  this.anchors.clear()
-  this.signature=sig;this.last=performance.now();this.anchor={...p}
-  this.group.traverse(obj=>{if(obj instanceof THREE.Mesh){obj.geometry.dispose();if(obj.material instanceof THREE.MeshBasicMaterial){obj.material.map?.dispose();obj.material.dispose()}}});this.group.clear()
+  // Keep the previous boards visible until every replacement is ready.
+  const pending=new Map<string,Location>(),boards:THREE.Mesh[]=[]
+  let count=0
   const used:Location[]=[]
   for(const place of nearby){
+   yield
    if(used.length>=12)break
    let best:{point:Location;distance:number;heading:number;normal:number;length:number;along:number}|undefined
    for(const f of features){
+    if(++count%64===0)yield
     const g=f.geometry,polys=g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[]
     if(f.properties?.structure_id===812676||Number(f.properties?.render_min_height)>.5||Number(f.properties?.render_height)<4.2)continue
     for(const poly of polys){
@@ -49,11 +51,16 @@ export class StorefrontSigns {
    const width=Math.min(4.7,Math.max(2.2,title.length*.15),best.length-.8,2*Math.min(best.along,best.length-best.along)-.2)
    const mesh=new THREE.Mesh(new THREE.PlaneGeometry(width,.55),new THREE.MeshBasicMaterial({map:texture,side:THREE.FrontSide}))
    const point=move(best.point,best.normal,.10)
-   this.anchors.set(place.id,point)
+   pending.set(place.id,point)
    mesh.position.set((point.lng-p.lng)*111195*Math.cos(p.lat*Math.PI/180),3.5,-(point.lat-p.lat)*111195)
    mesh.rotation.y=(180-best.normal)*Math.PI/180 // plane's local +Z faces outward
-   this.group.add(mesh)
+   boards.push(mesh)
   }
+  this.anchors.clear()
+  this.signature=sig;this.last=performance.now();this.anchor={...p}
+  this.group.traverse(obj=>{if(obj instanceof THREE.Mesh){obj.geometry.dispose();if(obj.material instanceof THREE.MeshBasicMaterial){obj.material.map?.dispose();obj.material.dispose()}}});this.group.clear()
+  for(const [id,point] of pending)this.anchors.set(id,point)
+  for(const mesh of boards)this.group.add(mesh)
   this.update(p)
  }
  update(p:Location){

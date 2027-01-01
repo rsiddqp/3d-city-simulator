@@ -5,7 +5,7 @@ import { closestOnPath } from './navigation.ts'
 import type { StreetSegment } from './traffic.ts'
 
 export type VehicleState = {position:Location;heading:number;speed:number;steering:number;damage?:number;slip?:number;charge?:number;boost?:number;impact?:number;slide?:number;kerb?:number;onRoad?:boolean}
-export type DriveInput = {throttle:number;steering:number;brake:boolean;drift?:boolean}
+export type DriveInput = {throttle:number;steering:number;brake:boolean;drift?:boolean;rain?:number}
 export type DriveResult = VehicleState & {hit:boolean}
 const clamp=(n:number,a:number,b:number)=>Math.max(a,Math.min(b,n))
 const approach=(n:number,target:number,step:number)=>n<target?Math.min(target,n+step):Math.max(target,n-step)
@@ -113,15 +113,17 @@ export function driveStep(remaining:number,speed:number){
 export function stepDrive(car:VehicleState,input:DriveInput,dt:number,allowed:(p:Location,heading:number)=>boolean):DriveResult{
  dt=clamp(dt,0,.05)
  const throttle=clamp(input.throttle,-1,1)
- const steering=approach(car.steering,clamp(input.steering,-1,1),dt*8.5)
+ const wet=clamp(input.rain??0,0,1)
+ const response=8.5-3.5*clamp((Math.abs(car.speed)-8)/24,0,1)
+ const steering=approach(car.steering,clamp(input.steering,-1,1),dt*response)
  const drifting=input.drift&&!input.brake&&car.speed>6&&Math.abs(steering)>.23
- const slip=approach(car.slip??0,drifting?steering*28:0,dt*(drifting?80:108))
+ const slip=approach(car.slip??0,drifting?steering*28:0,dt*(drifting?80:108-25*wet))
  const building=drifting?dt*(.68+Math.abs(steering)*.65):0
  const charge=input.drift&&!input.brake&&throttle>=0&&car.speed>6?Math.min(1,(car.charge??0)+building):0
  const release=!input.drift&&!input.brake&&throttle>=0&&(car.charge??0)>=.44
  const boost=input.brake||throttle<0||drifting?0:release?.68+.52*(car.charge??0):Math.max(0,(car.boost??0)-dt)
  let speed=car.speed
- if(input.brake)speed=approach(speed,0,dt*18)
+ if(input.brake)speed=approach(speed,0,dt*(18-4*wet))
  else if(boost>0)speed=approach(speed,BOOST_SPEED,dt*15)
  else if(throttle>0)speed=approach(speed,MAX_FORWARD,dt*(speed<0?15:speed>MAX_FORWARD?4:8.6)*throttle)
  else if(throttle<0)speed=approach(speed,-MAX_REVERSE,dt*(speed>0?16:5)*-throttle)

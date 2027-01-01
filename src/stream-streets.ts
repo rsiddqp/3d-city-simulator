@@ -13,9 +13,9 @@ export function* streamStreets(features:MapGeoJSONFeature[],anchor:Location):Gen
   const id=++serial
   const plain=[]
   for(let i=0;i<features.length;i++){
-   const {geometry,properties,id}=features[i]
-   plain.push({geometry,properties,id})
-   if(i%256===255)yield
+   const {geometry,properties,id:featureId}=features[i]
+   plain.push({geometry,properties,id:featureId})
+   if(plain.length===128){w.postMessage({id,features:plain});plain.length=0;yield}
   }
   let result:StreetSegment[]|undefined
   let timeout=0

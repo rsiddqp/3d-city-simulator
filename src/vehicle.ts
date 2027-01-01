@@ -4,6 +4,10 @@ import type { VehicleState } from './driving'
 import type { Location } from './geo'
 export class PlayerVehicle {
  readonly group=new THREE.Group()
+ gold=false
+ private body=new THREE.Group()
+ private lastSpeed=0
+ private damaged=new THREE.Color(0x59636a)
  private wheels:THREE.Group[]=[]
  private steeringWheels:THREE.Group[]=[]
  private brakeLights:THREE.MeshStandardMaterial
@@ -18,10 +22,11 @@ export class PlayerVehicle {
  constructor(){
   const standard=(color:number,roughness=.62,metalness=.12)=>new THREE.MeshStandardMaterial({color,roughness,metalness})
   const paint=standard(0x305b77,.40,.20),trim=standard(0x202628,.64),glass=standard(0x253d4b,.23,.25),rubber=standard(0x1c1e21,.91),alloy=standard(0xb6bdc2,.32,.56),white=standard(0xe7e7db)
+  this.group.add(this.body)
   this.paint=paint
   const head=this.headLights=new THREE.MeshStandardMaterial({color:0xfff7df,emissive:0xffebc2,emissiveIntensity:.33})
   this.brakeLights=new THREE.MeshStandardMaterial({color:0xc92831,emissive:0xc92831,emissiveIntensity:.4})
-  const box=(w:number,h:number,d:number,x:number,y:number,z:number,mat:THREE.Material,parent=this.group)=>{
+  const box=(w:number,h:number,d:number,x:number,y:number,z:number,mat:THREE.Material,parent=this.body)=>{
    const mesh=new THREE.Mesh((mat===paint||mat===trim)?new RoundedBoxGeometry(w,h,d,2,Math.min(.065,w*.13,h*.22,d*.15)):new THREE.BoxGeometry(w,h,d),mat);mesh.position.set(x,y,z);parent.add(mesh);return mesh
   }
   // Beveled silhouette with a tapered cabin and separately modeled glazing.
@@ -30,7 +35,7 @@ export class PlayerVehicle {
    const a=bottomW/2,b=topW/2,c=bottomD/2,d=topD/2
    g.setAttribute('position',new THREE.Float32BufferAttribute([-a,0,-c,a,0,-c,a,0,c,-a,0,c,-b,height,-d,b,height,-d,b,height,d,-b,height,d],3))
    g.setIndex([0,1,2,0,2,3,4,6,5,4,7,6,0,5,1,0,4,5,1,6,2,1,5,6,2,7,3,2,6,7,3,4,0,3,7,4]);g.computeVertexNormals()
-   const mesh=new THREE.Mesh(g,material);mesh.position.set(0,y,z);this.group.add(mesh);return mesh
+   const mesh=new THREE.Mesh(g,material);mesh.position.set(0,y,z);this.body.add(mesh);return mesh
   }
   profile(1.80,1.72,4.20,4.02,.52,.36,0,paint)
   box(1.69,.18,1.42,0,.89,-1.25,paint);box(1.70,.14,.82,0,.88,1.56,paint)
@@ -59,6 +64,9 @@ export class PlayerVehicle {
    const plume=new THREE.Mesh(jet,blue)
    plume.position.set(side*.61,.36,.5);this.jets.add(plume)
   }
+  // High-mounted stop light and rear window trim.
+  box(.46,.045,.04,0,1.31,1.08,this.brakeLights)
+  box(1.38,.044,.13,0,1.49,.99,trim)
   this.jets.position.z=2.12;this.group.add(this.jets)
   // Soft contact shadow anchors the car to the road without a costly shadow pass.
   const canvas=document.createElement('canvas');canvas.width=canvas.height=64
@@ -81,12 +89,19 @@ export class PlayerVehicle {
   this.group.visible=!!car;if(!car)return
   this.group.position.set((car.position.lng-position.lng)*111195*Math.cos(position.lat*Math.PI/180),-.07,-(car.position.lat-position.lat)*111195)
   this.group.rotation.y=-car.heading*Math.PI/180
+  const accel=dt>0?(car.speed-this.lastSpeed)/dt:0
+  this.lastSpeed=car.speed
+  const damp=1-Math.exp(-12*dt)
+  const roll=car.steering*Math.min(.055,car.speed*car.speed*.00024)
+  const pitch=THREE.MathUtils.clamp(accel*.002,-.036,.026)
+  this.body.rotation.x+=((this.motion.matches?0:pitch)-this.body.rotation.x)*damp
+  this.body.rotation.z+=((this.motion.matches?0:roll)-this.body.rotation.z)*damp
   this.jets.visible=!!car.boost&&!this.motion.matches
   this.jets.scale.z=Math.min(1,(car.boost??0)*3)
   this.wheelSpin-=car.speed*dt/.33
   for(const w of this.wheels)w.rotation.x=this.wheelSpin
   for(const h of this.steeringWheels)h.rotation.y=-car.steering*.50
   this.brakeLights.emissiveIntensity=braking?2.1:.25+this.night*.8
-  const damage=car.damage||0;if(this.paint){this.paint.color.set(0x305b77).lerp(new THREE.Color(0x59636a),damage*.74);this.paint.roughness=.40+damage*.45}if(this.rearBumper)this.rearBumper.rotation.z=damage*.18
+  const damage=car.damage||0;if(this.paint){this.paint.color.set(this.gold?0xd69c32:0x305b77).lerp(this.damaged,damage*.74);this.paint.roughness=.40+damage*.45}if(this.rearBumper)this.rearBumper.rotation.z=damage*.18
  }
 }
