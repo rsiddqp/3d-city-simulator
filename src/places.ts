@@ -20,8 +20,14 @@ export function classifyPOI(cls:string,sub:string):Category|undefined {
  return undefined
 }
 export function osmPlaces(features:MapGeoJSONFeature[]):Place[]{
+ const job=streamPlaces(features)
+ for(;;){const step=job.next();if(step.done)return step.value}
+}
+export function* streamPlaces(features:MapGeoJSONFeature[]):Generator<void,Place[]>{
+ let count=0
  const unique=new Map<string,Place>()
  for(const f of features){
+  if(++count%128===0)yield
   if(f.geometry.type!=='Point')continue
   const p=f.properties||{},title=String(p.name_en||p.name||'').trim(),cls=String(p.class||''),sub=String(p.subclass||cls)
   const category=classifyPOI(cls,sub)

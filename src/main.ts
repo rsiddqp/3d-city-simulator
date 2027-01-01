@@ -20,7 +20,7 @@ import { START, START_HEADING, BOUNDS, cardinal, direction, distance, formatDist
 import { getWiki, nearest, starterPlaces, isStoryOnly, type Landmark } from './wiki'
 import { installStreetStyle, setStreetDetail } from './street-style'
 import { NavigationMap, bearing } from './navigation'
-import { categories,mergePlaces,nearbyPlaces,osmPlaces,loadBusinessSnapshot,type Place,type Category } from './places'
+import { categories,mergePlaces,nearbyPlaces,streamPlaces,loadBusinessSnapshot,type Place,type Category } from './places'
 import { getFootfall,nearestReading,crowdDensity,type Footfall } from './footfall'
 import { loadRoadProfile,nearestRoadReading,carDensity } from './road-profile'
 import type {StreetSegment} from './traffic'
@@ -360,7 +360,8 @@ function* queryLayer(sourceLayer:string){
 }
 function* refreshGeography(anchor:Location):Generator<void|Promise<void>,void,void>{
  try{
-  const nextBuildings=(yield* queryLayer('building')).filter(f=>f.properties?.hide_3d!==true)
+  const building=yield* queryLayer('building')
+  const nextBuildings=building.filter(f=>f.properties?.hide_3d!==true)
   if(!nextBuildings.length&&buildings.length)return
   yield
   let indexed!:{buildings:typeof nextBuildings,cells:typeof footprintCells}
@@ -396,10 +397,18 @@ function* refreshGeography(anchor:Location):Generator<void|Promise<void>,void,vo
   yield
   if(!avatar.nativeDriving&&!rendererFailed)startDriveView()
   yield
-  navigation?.refresh(anchor);frontageCache.clear()
+  if(navigation){
+   const layers:Record<string,MapGeoJSONFeature[]>={water,park,building,transportation:transport,transportation_name:yield* queryLayer('transportation_name')}
+   yield* navigation.prepare(anchor,name=>layers[name])
+  }
+  frontageCache.clear()
   yield
   const pois=(yield* queryLayer('poi'));const inLane=roadCells
-  avatar.setFurniture(pois,p=>inLane(p)||!!cityDetail?.road(p));avatar.setFacades(buildings);mappedPlaces=osmPlaces(pois);refreshPlaces()
+  yield* avatar.setFurniture(pois,p=>inLane(p)||!!cityDetail?.road(p))
+  avatar.setFacades(buildings)
+  mappedPlaces=yield* streamPlaces(pois)
+  yield
+  refreshPlaces()
   yield
   avatar.setStorefronts(allPlaces,cityDetail?cityDetail.nearBuildings(anchor,140):buildings)
   updateActivityDensity();if(!guideCollapsed)renderPlaces(true);if(overview)updatePlaceMap()
