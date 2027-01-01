@@ -9,7 +9,7 @@ type Edge={segment:StreetSegment;dir:1|-1;start:Location;end:Location;heading:nu
 type Leg={points:Location[];lengths:number[];length:number;edge:Edge;next?:Edge;following?:Leg}
 export type TrafficActor={id:number;kind:ActorKind;position:Location;heading:number;speed:number;cruise:number;style:number;phase:number;leg:Leg;along:number;side:number;impact:number;impulse:number;impactHeading:number;offset:Location;dwell:number;deferred?:number;stalled?:number;visited?:string[];journey?:Location;retiring?:boolean;cyclist?:boolean}
 export type Signal={id:string;position:Location;heading:number;green:boolean;amber:boolean}
-export type TrafficEnvironment={signals?:{id:string;position:Location;kind:'INT'|'POS'}[];covers?:(p:Location)=>boolean;sidewalk?:(p:Location)=>boolean;road?:(p:Location)=>boolean}
+export type TrafficEnvironment={lanes?:ReturnType<typeof laneIndex>;signals?:{id:string;position:Location;kind:'INT'|'POS'}[];covers?:(p:Location)=>boolean;sidewalk?:(p:Location)=>boolean;road?:(p:Location)=>boolean}
 export type ActivitySample={position:Location;count:number}
 export type TrafficImpact={kind:ActorKind;strength:number;heading:number}
 const delta=(a:number,b:number)=>(a-b+540)%360-180
@@ -79,26 +79,28 @@ export class TrafficSimulation{
  private limits:Record<ActorKind,number>={car:36,pedestrian:56,tram:5}
  private random(){this.seed=(Math.imul(this.seed,1664525)+1013904223)>>>0;return this.seed/4294967296}
  receive(segments:StreetSegment[],p:Location,blocked:(p:Location)=>boolean,environment:TrafficEnvironment={},heading=0,playerCar?:Location){
-  if(this.environment.road===undefined&&environment.road){
-   this.routes.clear()
-   this.actors=this.actors.filter(a=>a.kind!=='car'||a.leg.edge.segment.bridge||!environment.sidewalk?.(a.position)||environment.road?.(a.position))
+  for(const _ of this.streamNetwork(segments,p,blocked,environment,heading,playerCar)){}
+ }
+ *streamNetwork(segments:StreetSegment[],p:Location,blocked:(p:Location)=>boolean,environment:TrafficEnvironment={},heading=0,playerCar?:Location){
+  // Stage the replacement locally so rendering and cancellation always see a complete graph.
+  const graph=new Map<string,Edge[]>(),junctions=new Map<string,Junction>()
+  const edges:Edge[]=[],keys=new Set<string>()
+  let count=0
+  for(const segment of segments){
+   if(++count%96===0)yield
+   keys.add(segment.key)
+   for(const dir of [1,-1] as const){
+    const edge=directed(segment,dir),key=node(edge.start),list=graph.get(key)??[]
+    edges.push(edge);list.push(edge);graph.set(key,list)
+   }
   }
-  const unchanged=this.environment.signals===environment.signals&&this.environment.road===environment.road
-  this.blocked=blocked;this.environment=environment;this.focusHeading=heading;this.playerCar=playerCar
-  if(unchanged&&this.origin&&distance(this.origin,p)<25&&this.edges.length===segments.length*2&&segments.every((s,i)=>s===this.edges[2*i].segment))return
-  if(!segments.length)return
-  if(this.origin&&distance(this.origin,p)>650){this.actors=[];this.initialized=false}
-  this.origin={...p};this.graph.clear();this.junctions.clear();this.optionCache.clear();this.spawnPools={};this.poolAt=undefined
-  // Lane samples are expensive. Retain lanes whose mapped edge still exists.
-  const keys=new Set(segments.map(s=>s.key));for(const key of this.routes.keys())if(!keys.has(key.split('|')[0]))this.routes.delete(key)
-  this.edges=segments.flatMap(s=>[directed(s,1),directed(s,-1)])
-  for(const e of this.edges){const key=node(e.start),old=this.graph.get(key)||[];old.push(e);this.graph.set(key,old)}
   // Authoritative site inventory: merge split/parallel carriageways into one
   // physical junction and never make a signal simply because a road bends.
   // Limit signal matching to nearby approach endpoints, including tile seams.
   const approachesByCell=new Map<number,Edge[]>()
   const grid=(v:number)=>Math.floor(v*3000)
-  for(const e of this.edges){
+  for(const e of edges){
+   if(++count%256===0)yield
    if(e.segment.kind!=='road'||e.segment.width<5||e.segment.length<=3)continue
    const key=grid(e.end.lng)*1000000+grid(e.end.lat)
    const cell=approachesByCell.get(key)??[]
@@ -106,6 +108,7 @@ export class TrafficSimulation{
   }
   const sites=environment.signals??[]
   for(const site of sites){
+   if(++count%16===0)yield
    if(distance(site.position,p)>650)continue
    const approaches:Edge[]=[]
    const local:Edge[]=[]
@@ -118,16 +121,29 @@ export class TrafficSimulation{
     if(approaches.some(x=>Math.abs(delta(x.heading,e.heading))<38))continue
     approaches.push(e);if(approaches.length>=4)break
    }
-   if(approaches.length)this.junctions.set(site.id,{position:site.position,kind:site.kind,approaches,axis:approaches[0].heading})
+   if(approaches.length)junctions.set(site.id,{position:site.position,kind:site.kind,approaches,axis:approaches[0].heading})
   }
   // Conservative offline fallback only when no official inventory was loaded.
-  if(environment.signals===undefined)for(const [key,edges] of this.graph){
+  if(environment.signals===undefined)for(const [key,edges] of graph){
+   if(++count%64===0)yield
    const roads=edges.filter(e=>e.segment.kind==='road'&&e.segment.width>=8&&heightOn(e.segment,e.start)<.5)
    const unique=roads.filter((e,i)=>!roads.slice(0,i).some(x=>Math.abs(delta(x.heading,e.heading))<38))
-   if(unique.length!==4||[...this.junctions.values()].some(j=>distance(j.position,roads[0].start)<45))continue
-   this.junctions.set(key,{position:roads[0].start,kind:'INT',approaches:unique.map(e=>directed(e.segment,e.dir===1?-1:1)),axis:roads[0].heading})
+   if(unique.length!==4||[...junctions.values()].some(j=>distance(j.position,roads[0].start)<45))continue
+   junctions.set(key,{position:roads[0].start,kind:'INT',approaches:unique.map(e=>directed(e.segment,e.dir===1?-1:1)),axis:roads[0].heading})
   }
-  this.inLane=laneIndex(segments,true);this.signalPosts=[];this.signalsReady=false
+  yield
+  if(this.environment.road===undefined&&environment.road){
+   this.routes.clear()
+   this.actors=this.actors.filter(a=>a.kind!=='car'||a.leg.edge.segment.bridge||!environment.sidewalk?.(a.position)||environment.road?.(a.position))
+  }
+  const unchanged=this.environment.signals===environment.signals&&this.environment.road===environment.road
+  this.blocked=blocked;this.environment=environment;this.focusHeading=heading;this.playerCar=playerCar
+  if(unchanged&&this.origin&&distance(this.origin,p)<25&&this.edges.length===segments.length*2&&segments.every((s,i)=>s===this.edges[2*i].segment))return
+  if(!segments.length)return
+  if(this.origin&&distance(this.origin,p)>650){this.actors=[];this.initialized=false}
+  this.origin={...p};this.graph=graph;this.junctions=junctions;this.edges=edges;this.optionCache.clear();this.spawnPools={};this.poolAt=undefined
+  for(const key of this.routes.keys())if(!keys.has(key.split('|')[0]))this.routes.delete(key)
+  this.inLane=environment.lanes??laneIndex(segments,true);this.signalPosts=[];this.signalsReady=false
   if(!this.initialized){this.fill(p,true);this.initialized=this.actors.length>0}
  }
  setActivitySamples(car:ActivitySample[],pedestrian:ActivitySample[]){this.activity={car,pedestrian}

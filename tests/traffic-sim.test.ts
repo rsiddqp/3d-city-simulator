@@ -57,3 +57,14 @@ test('cars do not repeatedly lap a tiny one-way circuit or reverse at a dead end
  }
  assert(history.size>0);assert([...history.values()].some(s=>s.size>2))
 })
+test('cancelling a streamed road refresh preserves the active graph',()=>{
+ const sim=new TrafficSimulation()
+ sim.receive(roads,START,()=>false)
+ const original=sim.actors.slice()
+ const job=sim.streamNetwork(Array(100).fill(roads[0]),move(START,0,900),()=>false)
+ assert.equal(job.next().done,false)
+ job.return()
+ assert.deepEqual(sim.actors,original)
+ sim.step(START,1/60)
+ assert.ok(sim.actors.length)
+})

@@ -158,8 +158,14 @@ export function exitPosition(car:VehicleState,blocked:(p:Location)=>boolean,road
 
 // Cache nearby segments once per geography refresh for prop and signal placement.
 export function laneIndex(segments:StreetSegment[],includeCycles:boolean|'decks'=false){
+ const job=streamLaneIndex(segments,includeCycles)
+ for(;;){const step=job.next();if(step.done)return step.value}
+}
+export function* streamLaneIndex(segments:StreetSegment[],includeCycles:boolean|'decks'=false){
  const cells=new Map<string,StreetSegment[]>(),cell=(v:number)=>Math.floor(v*2500)
+ let count=0
  for(const s of segments){
+  if(++count%128===0)yield
   if(s.kind==='path'&&!(includeCycles==='decks'?s.bridge:includeCycles&&(s.cycle||s.bridge)))continue
   const pad=(s.width/2+4)/87000
   for(let x=cell(Math.min(s.a.lng,s.b.lng)-pad);x<=cell(Math.max(s.a.lng,s.b.lng)+pad);x++)
