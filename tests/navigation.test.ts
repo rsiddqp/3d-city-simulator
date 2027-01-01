@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { bearing, pathDistance } from '../src/navigation.ts'
-import { START, move } from '../src/geo.ts'
+import { NavigationMap, bearing, pathDistance } from '../src/navigation.ts'
+import { START, move, distance } from '../src/geo.ts'
 import { decodeTrees } from '../src/trees.ts'
 import { readFileSync } from 'node:fs'
 test('navigation bearings and nearest-street distance are geographic',()=>{
@@ -30,4 +30,25 @@ test('Mackenzie Street stays a street when the nearest story is the Russell Stre
  assert.equal(locationLabel(p,'Mackenzie Street').title,'Mackenzie Street')
  assert.equal(locationLabel(p).title,'Melbourne')
  assert.equal(locationLabel(START,'Peel Street').title,'Flagstaff Gardens')
+})
+test('frontages include crossing streets and nearby cells but exclude tunnels and distant roads',()=>{
+  const p={lng:144.96001,lat:-37.81001}
+  const nav=new NavigationMap({getSource:()=>true,querySourceFeatures:()=>[]} as any,{getContext:()=>null} as any)
+  const road=(offset:number,tunnel=false)=>{
+    const centre=move(p,270,offset)
+    return {properties:{class:'street',brunnel:tunnel?'tunnel':''},geometry:{type:'LineString',coordinates:[0,180].map(h=>{
+      const q=move(centre,h,200)
+      return [q.lng,q.lat]
+    })}} as any
+  }
+  const load=(roads:ReturnType<typeof road>[])=>{
+    for(const _ of nav.prepare(p,name=>name==='transportation'?roads:[])){}
+  }
+  load([road(7,true),road(44),road(16)])
+  assert.ok(Math.abs(distance(p,nav.frontage(p))-10.9)<.1)
+  const pending=nav.prepare(p,()=>Array(130).fill(road(51)))
+  pending.next();pending.return()
+  assert.ok(Math.abs(distance(p,nav.frontage(p))-10.9)<.1)
+  load([road(46)])
+  assert.deepEqual(nav.frontage(p),p)
 })

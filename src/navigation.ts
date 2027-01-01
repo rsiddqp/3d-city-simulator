@@ -38,7 +38,7 @@ export function bearing(from:Location,to:Location) {
 export class NavigationMap {
   private canvas: HTMLCanvasElement
   private ctx:CanvasRenderingContext2D|null
-  private roads:MapGeoJSONFeature[]=[]
+  private frontages=new Map<string,{line:number[][],cls:string}[]>()
   private names:MapGeoJSONFeature[]=[]
   private shapes:Shape[]=[]
   private anchor?:Location
@@ -47,26 +47,52 @@ export class NavigationMap {
   refresh(p:Location) {
     if(!this.map.getSource('openmaptiles')) return
     const data=(name:string)=>{try{return this.map.querySourceFeatures('openmaptiles',{sourceLayer:name})}catch{return []}}
-    this.anchor={...p};this.shapes=[]
+    for(const _ of this.prepare(p,data)){}
+  }
+  *prepare(p:Location,data:(name:string)=>MapGeoJSONFeature[]){
+    const shapes:Shape[]=[],frontages=new Map<string,{line:number[][],cls:string}[]>()
+    let count=0
     for(const [layer,kind] of [['water','water'],['park','park'],['building','building']] as const){
       for(const f of data(layer)){
-        for(const poly of polygons(f)) if(near(p,poly[0]))this.shapes.push({kind,points:poly})
+        if(++count%128===0)yield
+        for(const poly of polygons(f)) if(near(p,poly[0]))shapes.push({kind,points:poly})
       }
     }
-    this.roads=data('transportation').filter(f=>f.properties?.brunnel!=='tunnel')
-    for(const f of this.roads) {
-      const cls=f.properties?.class
+    for(const f of data('transportation')){
+      if(++count%96===0)yield
+      if(f.properties?.brunnel==='tunnel')continue
+      const cls=String(f.properties?.class)
       if(!['motorway','trunk','primary','secondary','tertiary','minor','street','street_limited','service','track','path','pedestrian','cycleway'].includes(cls))continue
-      for(const line of lines(f))if(near(p,line))this.shapes.push({kind:cycleKind(f.properties)?'cycle':['path','pedestrian','cycleway'].includes(cls)?'path':'road',points:[line]})
+      for(const line of lines(f)){
+        if(near(p,line))shapes.push({kind:cycleKind(f.properties)?'cycle':['path','pedestrian','cycleway'].includes(cls)?'path':'road',points:[line]})
+        if(line.length<2||['motorway','trunk','track','cycleway'].includes(cls))continue
+        // Expand by at least 45 m at Melbourne latitudes so a single cell
+        // includes every eligible road, even across a cell boundary.
+        let west=Infinity,east=-Infinity,south=Infinity,north=-Infinity
+        for(const [x,y] of line){
+          west=Math.min(west,x);east=Math.max(east,x);south=Math.min(south,y);north=Math.max(north,y)
+        }
+        const entry={line,cls}
+        for(let x=Math.floor(west*1000-.53);x<=Math.floor(east*1000+.53);x++)
+          for(let y=Math.floor(south*1000-.41);y<=Math.floor(north*1000+.41);y++){
+            const key=x+':'+y,list=frontages.get(key)??[]
+            list.push(entry);frontages.set(key,list)
+          }
+      }
     }
-    this.names=data('transportation_name').filter(f=>(f.properties?.name||f.properties?.name_en)&&lines(f).some(line=>near(p,line)))
+    const names:MapGeoJSONFeature[]=[]
+    for(const f of data('transportation_name')){
+      if(++count%128===0)yield
+      if((f.properties?.name||f.properties?.name_en)&&lines(f).some(line=>near(p,line)))names.push(f)
+    }
+    this.anchor={...p};this.shapes=shapes;this.frontages=frontages;this.names=names
   }
   frontage(p:Location):Location {
     let best:{point:Location;meters:number;cls:string}|undefined
-    for(const f of this.roads){
-      const cls=String(f.properties?.class)
-      if(!['primary','secondary','tertiary','minor','street','street_limited','service','path','pedestrian'].includes(cls))continue
-      for(const line of lines(f)){const candidate=closestOnPath(p,line);if(candidate&&candidate.meters<45&&(!best||candidate.meters<best.meters))best={...candidate,cls}}
+    const key=Math.floor(p.lng*1000)+':'+Math.floor(p.lat*1000)
+    for(const {line,cls} of this.frontages.get(key)??[]){
+      const candidate=closestOnPath(p,line)
+      if(candidate&&candidate.meters<45&&(!best||candidate.meters<best.meters))best={...candidate,cls}
     }
     if(!best||best.meters<3)return p
     const width=['primary','secondary'].includes(best.cls)?8:['tertiary'].includes(best.cls)?6.2:['path','pedestrian'].includes(best.cls)?1.5:5.1
