@@ -175,3 +175,11 @@ smoothing. Medium and High use HDR on supported hardware.
 ## Google Analytics
 
 The hosted simulator loads GA4 (G-657QTB400B) automatically with analytics and advertising storage denied. Cookieless measurement limits returning visitor and session reporting. Development and perf=1 sessions are excluded. The initial configuration sends a page view. Custom events include simulator_ready, transport_change (travel_mode), view_change (view_mode), camera_change (camera_mode), guide_open (guide_tab), place_tracking (action), map_relocate and simulator_reset. Register the parameters as event-scoped custom dimensions to break down GA4 reports. Custom events exclude coordinates, place names, chat and search terms.
+
+## Courier runs and sound
+
+Open **City Guide → Places → Start courier run**. Follow the straight-line guide to three mapped venues. Stop within 35 metres to earn 100 XP per delivery. Finish a run to unlock gold car paint. XP and the paint unlock are saved in this browser when local storage is available. Clearing the guide, selecting another destination, resetting or relocating ends the current run.
+
+Enable **? → City sounds** to load the optional Howler audio. The engine follows vehicle speed, and nearby simulated tram bells pan relative to the camera. Audio pauses when the tab is hidden. The three original effects under `public/audio` were generated with Sound.
+
+For a repeatable driving check, append `?perf=1&pilot=car` to the game URL. Check slow frames during street and storefront updates as well as average FPS. The pilot bypasses normal player steering and courier scoring.

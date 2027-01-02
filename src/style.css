@@ -237,3 +237,8 @@
 @media (prefers-reduced-motion:reduce){
  #app *,#app *::before,#app *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 }
+.city-controls,.sound-option{display:flex;align-items:center;gap:10px;margin:10px 0;font-size:13px}
+.city-controls{justify-content:space-between}
+#courier{background:#b5f2d6;color:#112b27;font-weight:700;padding:8px 12px;border-radius:9px;border:0;cursor:pointer}
+#score{font-variant-numeric:tabular-nums;color:#ffda8c}
+#city-sound{accent-color:#23845d;width:18px;height:18px}

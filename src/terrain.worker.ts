@@ -5,6 +5,8 @@ import {clip} from './tile'
 import * as THREE from 'three'
 const detail=loadCityDetail()
 let world:WorldData
+const blank=():WorldData=>({buildings:[],transport:[],segments:[],water:[],parks:[]})
+let incoming=blank()
 let features:WorldData['buildings']=[]
 self.onmessage=async({data})=>{
  const {id,kind,anchor}=data
@@ -14,9 +16,17 @@ self.onmessage=async({data})=>{
    features.push(...data.features)
    return
   }
+  if(kind==='layer'){
+   if(data.reset)incoming=blank()
+   if(data.layer==='segments')incoming.segments!.push(...data.items)
+   else incoming[data.layer as 'buildings'|'transport'|'parks'|'water'].push(...data.items)
+   return
+  }
   if(kind==='data'){
-   const {segments,dirty,decks}=refreshRoads(world?.segments??[],data.world.segments??[],anchor)
-   world={...data.world,segments}
+   if(data.empty)incoming=blank()
+   const {segments,dirty,decks}=refreshRoads(world?.segments??[],incoming.segments??[],anchor)
+   world={...incoming,segments}
+   incoming=blank()
    self.postMessage({id,dirty,decks})
    return
   }

@@ -410,7 +410,7 @@ export class TrafficSimulation{
      const dx=(b.position.lng-a.position.lng)*88000,dz=(b.position.lat-a.position.lat)*111195
      if(Math.abs(dx)>29||Math.abs(dz)>29||Math.abs(this.height(a)-this.height(b))>2.4)continue
      const moveHeading=motion.get(a.id)!,h=moveHeading*Math.PI/180,long=dx*Math.sin(h)+dz*Math.cos(h),side=Math.abs(dx*Math.cos(h)-dz*Math.sin(h))
-     const gap=(a.kind==='tram'?6:2)+(b.kind==='tram'?6:2)+1.2
+     const gap=(a.kind==='tram'?6:2)+(b.kind==='tram'?6:2)+1.2+this.rain*Math.min(4,a.speed*.35)
      const same=Math.abs(delta(motion.get(b.id)!,moveHeading))<50
      if(same&&long>0&&long<gap+12&&side<1.75)desired=Math.min(desired,Math.max(0,Math.min(b.speed+Math.max(0,(long-gap)*.65),(long-gap)*1.6)))
      // Once in the junction, finish crossing. Other approaches yield instead

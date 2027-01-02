@@ -7,8 +7,8 @@
   <meta name="description" content="Explore Melbourne on foot or by car in an interactive, live geography-powered city simulator.">
   <title>Unwalked — Melbourne</title>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
-  <script type="module" crossorigin src="./assets/index-B_FZ3Jv2.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-D8RM8LI1.css">
+  <script type="module" crossorigin src="./assets/index-Dow-DRMy.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-DPzGALrc.css">
 </head>
 <body>
   <main id="app">
@@ -42,6 +42,7 @@
       <div id="guide-tabs" role="tablist" aria-label="City information"><button id="places-tab" role="tab" aria-selected="true" data-tab="places">Places</button><button id="wiki-tab" role="tab" aria-selected="false" data-tab="wiki">Wiki</button><button id="activity-tab" role="tab" aria-selected="false" data-tab="activity">Activity</button></div>
       <div id="places-content" class="guide-content">
         <div class="place-search"><input id="place-search" type="search" placeholder="Search shops, cafés, places…" aria-label="Search nearby places"><select id="place-filter" aria-label="Place category"><option value="all">All places</option><option value="food">Food & drink</option><option value="shopping">Shops</option><option value="culture">Culture</option><option value="services">Services</option><option value="transport">Transport</option><option value="events">Events</option></select></div>
+        <div class="city-controls"><button id="courier" type="button">Start courier run</button><span id="score">0 XP</span></div>
         <div class="discovery-options"><label><input id="show-pointers" type="checkbox" checked> World pointers (L)</label></div><div id="events-status" class="wiki-status"></div><div id="places-status" class="wiki-status" role="status">Loading mapped places…</div>
         <div id="place-list" class="place-list"></div>
         <div class="wiki-footer"><span>OSM · CLUE · Wikipedia · What’s On</span><a href="https://data.melbourne.vic.gov.au/explore/dataset/business-establishments-with-address-and-industry-classification/" target="_blank" rel="noopener noreferrer">Data ↗</a></div>
@@ -99,6 +100,8 @@
     <div id="toast" class="toast" role="status" hidden></div>
     <dialog id="help">
       <form method="dialog">
+        <label class="sound-option"><input type="checkbox" id="city-sound"> City sounds · engine, streets and trams</label>
+        <p>In Places, start a courier run. Stop within 35 m of each destination for 100 XP. Complete three stops to unlock gold paint.</p>
         <div class="eyebrow">UNWALKED / MELBOURNE</div><h2>Explore at your own pace.</h2>
         <p>Walk, skateboard or drive through a real map of Melbourne. Discover historical places and stories as you approach them.</p>
         <p class="muted">This simulator uses Google Analytics to measure visits and game activity without analytics cookies.</p>

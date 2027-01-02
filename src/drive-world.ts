@@ -401,8 +401,18 @@ export class DriveWorld{
   const buildings=yield* plain(data.buildings.filter(f=>!f.properties?.measured))
   const transport=yield* plain(data.transport.filter(f=>!data.segments||f.properties?.class==='pier'))
   const parks=yield* plain(data.parks),water=yield* plain(data.water)
+  // postMessage clones synchronously. Bound each clone and keep the
+  // previous terrain available while the next snapshot arrives.
+  const layers={buildings,transport,parks,water,segments:data.segments??[]}
+  let first=true
+  for(const [layer,items] of Object.entries(layers)){
+   for(let i=0;i<items.length;i+=128){
+    yield request<void>({kind:'layer',layer,reset:first,items:items.slice(i,i+128)})
+    first=false
+   }
+  }
   yield request<{dirty:Set<string>,decks:StreetSegment[]}>({
-   kind:'data',anchor:p,world:{buildings,transport,parks,water,segments:data.segments}
+   kind:'data',anchor:p,empty:first
   }).then(({dirty,decks})=>{
    this.generation++
    this.ready=undefined
